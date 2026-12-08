@@ -27,7 +27,7 @@ export const cs2Commands: ICuratedServerCommand[] = [
     name: 'csm_map',
     kind: 'command',
     usage: 'csm_map de_mirage',
-    description: 'Troca o mapa. Aceita nome (de_mirage) ou ID numérico da Workshop.',
+    description: 'Troca o mapa. Aceita nome (de_mirage) ou ID da Workshop; digite o nome para buscar.',
   },
   {
     name: 'csm_score',

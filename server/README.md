@@ -77,7 +77,7 @@ Crie um Security Group com as portas da tabela acima e um Launch Template com:
 1. **EC2 › Launch Templates › cs2-server › Actions › Launch instance from template › Launch instance.**
 2. Copie o **Public IPv4 address** da instância (EC2 › Instances) e cole na página **Servidor** do CSManager.
 3. Acompanhe a instalação por lá. O painel responde 2 a 3 minutos depois de criar a máquina e mostra a etapa atual, o download do CS2 (%, velocidade e tempo restante) e o log ao vivo.
-4. Quando terminar, o painel troca para o console. Passe o `connect <ip>:27015` para a galera (com senha: `connect <ip>:27015; password <senha>`). O IP muda toda semana.
+4. Quando terminar, o painel troca para o console. Passe o `connect <ip>:27015` para a galera (com senha: `connect <ip>:27015; password <senha>`); o botão de copiar do painel já monta esse comando, com a senha se houver. O IP muda toda semana.
 5. Jogue.
 6. Quando todo mundo sair, a máquina se desliga e se exclui sozinha depois de 60 minutos. Se quiser excluir antes, use Terminate no console.
 
@@ -123,7 +123,8 @@ Detalhes que pegam:
 
 Na página **Servidor** do CSManager, informe o IP da semana (fica salvo no navegador). Dá para:
 
-- ver o console do CS2 ao vivo e mandar comandos, com autocomplete (↑↓ navega, Tab completa, Enter envia). A lista junta os comandos comentados em pt-BR com o `cvarlist` do próprio servidor;
+- ver o console do CS2 ao vivo e mandar comandos, com autocomplete (↑↓ navega, Tab completa, Enter envia). A lista junta os comandos comentados em pt-BR com o `cvarlist` do próprio servidor; depois de `csm_map`, ela mostra os mapas da Valve e os da coleção da Workshop (estes completam com o ID);
+- escolher o mapa pelo botão **Mapas**, que lista os mapas da Valve e a coleção da Workshop, todos com capa;
 - comandos que derrubam o servidor ou encerram a partida (`quit`, troca de mapa, `csm_start_mix`…) pedem confirmação;
 - acompanhar a instalação de uma máquina nova (etapas, download do CS2 e log);
 - **Iniciar**, **Reiniciar** (já atualiza o CS2 e os mods), **Parar** e **Forçar** (mata o processo) o serviço `cs2`;

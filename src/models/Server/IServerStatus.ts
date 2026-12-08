@@ -25,6 +25,28 @@ export interface IServerSystemInfo {
   uptime_seconds: number;
 }
 
+/** Configuração do /etc/cs2/cs2.env que o painel usa: vale mesmo com o CS2 parado. */
+export interface IServerConfig {
+  name: string;
+  /** 0 quando não informado. */
+  max_players: number;
+  /** Vazio quando o servidor sobe num mapa da Workshop. */
+  start_map: string;
+  /** IDs da Steam Workshop (só dígitos) ou vazio. */
+  workshop_map: string;
+  workshop_collection: string;
+  /** Senha para entrar no servidor (vazia = aberto): só para montar o comando de conexão. */
+  password: string;
+}
+
+/** Capa do mapa: da Steam Workshop (GET /api/server/cover) ou dos mapas da Valve; tudo null quando não há. */
+export interface IServerMapCover {
+  title: string | null;
+  image: string | null;
+  /** Emblema do mapa (só os da Valve têm); sem ele, o cabeçalho usa a própria capa em miniatura. */
+  icon?: string | null;
+}
+
 /** Progresso do server/setup.sh (lido de /var/lib/cs2-setup/status.json); null se o setup nunca rodou. */
 export type ServerSetupState = 'running' | 'done' | 'failed';
 
@@ -54,6 +76,8 @@ export interface IServerHistoryPoint {
 interface IServerStatus {
   agent_version: string;
   game_port: number;
+  /** Ausente em agentes antigos (até a versão 3). */
+  config?: IServerConfig;
   service: {
     state: ServerServiceState;
     sub_state: string;

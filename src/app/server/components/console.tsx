@@ -1,16 +1,30 @@
 'use client';
 
-import { Box, Button, chakra, Flex, Icon, IconButton, Input, Kbd, Spinner, Switch, Text } from '@chakra-ui/react';
+import {
+  Box,
+  Button,
+  chakra,
+  Flex,
+  Icon,
+  IconButton,
+  Image,
+  Input,
+  Kbd,
+  Spinner,
+  Switch,
+  Text,
+} from '@chakra-ui/react';
 import { useInterval, useLocalStorage, usePageVisibility } from '@julianobazzi/nextjs-utils';
 import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RiEraserLine, RiPauseLine, RiPlayLine, RiSearchLine } from 'react-icons/ri';
+import { RiEraserLine, RiMap2Line, RiPauseLine, RiPlayLine, RiSearchLine } from 'react-icons/ri';
 
+import { ServerMapsModal, type ServerMapsModalHandle } from '~/app/server/components/maps-modal';
 import { useStickToBottom } from '~/app/server/components/use-stick-to-bottom';
 import { cs2Commands } from '~/assets/cs2Commands';
+import { cs2OfficialMaps, getOfficialMapCover } from '~/assets/cs2Maps';
 import { Alert, type AlertHandle } from '~/components/Alert';
 import Card from '~/components/Card';
-import type IServerCommand from '~/models/Server/IServerCommand';
-import { getServerLogs, sendServerCommand, useServerCvars } from '~/services/hooks/useServer';
+import { getServerLogs, sendServerCommand, useServerCvars, useServerMaps } from '~/services/hooks/useServer';
 import {
   type ConsoleLineKind,
   classifyLogLine,
@@ -21,10 +35,13 @@ import {
   SERVER_PANEL_STATES,
   type ServerPanelState,
 } from '~/utils/cs2Server';
+import { filterOfficialMaps, filterWorkshopItems, getMapArgument, type IWorkshopIds } from '~/utils/workshopCover';
 
 const MAX_LINES = 1500;
 const MAX_HISTORY = 50;
 const LOGS_REFRESH_MS = 2_000;
+
+const MAX_MAP_SUGGESTIONS = 100;
 
 const QUICK_COMMANDS = [
   { label: 'Iniciar mix', command: 'csm_start_mix' },
@@ -77,12 +94,28 @@ function splitMatch(name: string, term: string): [string, string, string] {
   return [name.slice(0, index), name.slice(index, end), name.slice(end)];
 }
 
+/** Linha do autocomplete: um comando/cvar ou, depois de um comando de mapa, um mapa da Workshop. */
+interface ISuggestion {
+  key: string;
+  label: string;
+  description: string;
+  hint?: string;
+  /** Miniatura do mapa. */
+  image?: string;
+  mono: boolean;
+  /** Texto que vai para o campo ao completar. */
+  value: string;
+  /** Mantém a lista aberta depois de completar (o próximo passo é escolher o mapa). */
+  keepOpen: boolean;
+}
+
 interface IServerConsoleProps {
   host: string;
   state: ServerPanelState;
+  workshop: IWorkshopIds;
 }
 
-export function ServerConsole({ host, state }: IServerConsoleProps) {
+export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
   const visible = usePageVisibility();
   const [autocomplete, setAutocomplete] = useLocalStorage('csm.server.autocomplete', true);
   const [history, setHistory] = useLocalStorage<string[]>('csm.server.history', []);
@@ -97,9 +130,10 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
   const [focused, setFocused] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [sending, setSending] = useState(false);
-  const [pendingCommand, setPendingCommand] = useState<{ command: string; risk: string } | null>(null);
+  const [pendingCommand, setPendingCommand] = useState<{ command: string; risk: string; note?: string } | null>(null);
 
   const alertRef = useRef<AlertHandle>(null);
+  const mapsModalRef = useRef<ServerMapsModalHandle>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const hostRef = useRef(host);
   const cursorRef = useRef<string | undefined>(undefined);
@@ -112,10 +146,51 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
   const stateInfo = SERVER_PANEL_STATES[state];
   const { data: cvars } = useServerCvars(host, state === 'online');
   const commands = useMemo(() => mergeServerCommands(cs2Commands, cvars), [cvars]);
-  const suggestions = useMemo(
-    () => (autocomplete ? filterServerCommands(commands, input) : []),
-    [autocomplete, commands, input]
-  );
+  const { data: maps, isLoading: mapsLoading, error: mapsError } = useServerMaps(workshop);
+  // "csm_map pool": o que vem depois do comando busca nos mapas e completa com o nome (Valve) ou o ID (Workshop).
+  const mapArgument = useMemo(() => getMapArgument(input), [input]);
+  const suggestions = useMemo<ISuggestion[]>(() => {
+    if (!autocomplete) {
+      return [];
+    }
+
+    if (mapArgument) {
+      const { command, term: mapTerm } = mapArgument;
+      const official = mapArgument.official ? filterOfficialMaps(cs2OfficialMaps, mapTerm) : [];
+      const fromWorkshop = mapArgument.workshop ? filterWorkshopItems(maps ?? [], mapTerm, MAX_MAP_SUGGESTIONS) : [];
+
+      return [
+        ...official.map(map => ({
+          key: map.name,
+          label: map.name,
+          description: `${map.title} • Valve`,
+          image: getOfficialMapCover(map),
+          mono: true,
+          value: `${command} ${map.name}`,
+          keepOpen: false,
+        })),
+        ...fromWorkshop.map(map => ({
+          key: map.id,
+          label: map.title,
+          description: `Workshop • ID ${map.id}`,
+          image: map.image,
+          mono: false,
+          value: `${command} ${map.id}`,
+          keepOpen: false,
+        })),
+      ];
+    }
+
+    return filterServerCommands(commands, input).map(command => ({
+      key: command.name,
+      label: command.name,
+      description: command.description,
+      hint: command.value != null && command.value !== '' ? `atual: ${command.value}` : command.usage,
+      mono: true,
+      value: `${command.name} `,
+      keepOpen: getMapArgument(`${command.name} `) !== null,
+    }));
+  }, [autocomplete, commands, input, mapArgument, maps]);
   const showSuggestions = focused && !dismissed && suggestions.length > 0;
   const activeSuggestion = Math.min(highlight, Math.max(suggestions.length - 1, 0));
 
@@ -193,7 +268,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
     }
   }, [activeSuggestion, showSuggestions]);
 
-  async function submit(raw: string, confirmed = false) {
+  async function submit(raw: string, confirmed = false, note?: string) {
     const command = raw.trim();
 
     if (!command || sending) {
@@ -203,7 +278,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
     const risk = confirmed ? null : getCommandRisk(command);
 
     if (risk) {
-      setPendingCommand({ command, risk });
+      setPendingCommand({ command, risk, note });
       alertRef.current?.onOpenAlert();
       return;
     }
@@ -235,11 +310,15 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
     }
   }
 
-  function complete(command: IServerCommand) {
-    setInput(`${command.name} `);
-    setDismissed(true);
+  function complete(suggestion: ISuggestion) {
+    setInput(suggestion.value);
+    setDismissed(!suggestion.keepOpen);
     setHighlight(0);
     inputRef.current?.focus();
+  }
+
+  function selectMap(command: string, title: string) {
+    submit(command, false, title);
   }
 
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
@@ -277,7 +356,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
     }
   }
 
-  const term = input.trim();
+  const term = mapArgument ? mapArgument.term : input.trim();
 
   return (
     <Card overflow="visible" minW="0">
@@ -285,7 +364,11 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
         ref={alertRef}
         cancelRef={cancelRef}
         title="Enviar este comando?"
-        message={pendingCommand ? `${pendingCommand.command}: ${pendingCommand.risk}` : ''}
+        message={
+          pendingCommand
+            ? `${pendingCommand.command}${pendingCommand.note ? ` (${pendingCommand.note})` : ''}: ${pendingCommand.risk}`
+            : ''
+        }
       >
         <Button ref={cancelRef} variant="ghost" onClick={() => alertRef.current?.onCloseAlert()}>
           Cancelar
@@ -303,6 +386,14 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
           Enviar
         </Button>
       </Alert>
+
+      <ServerMapsModal
+        ref={mapsModalRef}
+        workshopMaps={maps}
+        isLoading={mapsLoading}
+        error={mapsError}
+        onSelect={selectMap}
+      />
 
       <Flex
         align="center"
@@ -396,6 +487,18 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
             {item.label}
           </Button>
         ))}
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={sending}
+          title="Escolher um mapa da coleção da Workshop"
+          onClick={() => mapsModalRef.current?.onOpenModal()}
+        >
+          <Icon>
+            <RiMap2Line />
+          </Icon>
+          Mapas
+        </Button>
       </Flex>
 
       <Box
@@ -448,7 +551,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
               color="gray.400"
               fontSize="sm"
             >
-              <Text>Comandos do CS2</Text>
+              <Text>{mapArgument ? 'Mapas' : 'Comandos do CS2'}</Text>
               <Flex align="center" gap="1" display={{ base: 'none', md: 'flex' }}>
                 <Kbd size="sm">↑</Kbd>
                 <Kbd size="sm">↓</Kbd>
@@ -460,13 +563,12 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
               </Flex>
             </Flex>
             <Box maxH="320px" overflowY="auto">
-              {suggestions.map((command, index) => {
-                const [before, match, after] = splitMatch(command.name, term);
-                const hint = command.value != null && command.value !== '' ? `atual: ${command.value}` : command.usage;
+              {suggestions.map((suggestion, index) => {
+                const [before, match, after] = splitMatch(suggestion.label, term);
 
                 return (
                   <Flex
-                    key={command.name}
+                    key={suggestion.key}
                     id={`csm-suggestion-${index}`}
                     align="center"
                     gap="4"
@@ -477,10 +579,31 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
                     onMouseEnter={() => setHighlight(index)}
                     onMouseDown={event => {
                       event.preventDefault();
-                      complete(command);
+                      complete(suggestion);
                     }}
                   >
-                    <Text fontFamily="mono" color="orange.300" w={{ base: '50%', md: '34%' }} flexShrink={0} truncate>
+                    {suggestion.image && (
+                      <Image
+                        src={suggestion.image}
+                        alt=""
+                        w="12"
+                        h="7"
+                        flexShrink={0}
+                        objectFit="cover"
+                        borderRadius="sm"
+                        bg="gray.700"
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                      />
+                    )}
+                    <Text
+                      fontFamily={suggestion.mono ? 'mono' : undefined}
+                      fontWeight={suggestion.mono ? undefined : 'semibold'}
+                      color="orange.300"
+                      w={{ base: '50%', md: '34%' }}
+                      flexShrink={0}
+                      truncate
+                    >
                       {before}
                       <chakra.span
                         textDecoration="underline"
@@ -492,9 +615,9 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
                       {after}
                     </Text>
                     <Text flex="1" minW="0" color="gray.200" fontSize="sm" truncate>
-                      {command.description}
+                      {suggestion.description}
                     </Text>
-                    {hint && (
+                    {suggestion.hint && (
                       <Text
                         color="gray.500"
                         fontSize="sm"
@@ -503,7 +626,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
                         truncate
                         display={{ base: 'none', md: 'block' }}
                       >
-                        {hint}
+                        {suggestion.hint}
                       </Text>
                     )}
                   </Flex>

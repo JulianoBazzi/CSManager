@@ -11,6 +11,7 @@ import {
   filterServerCommands,
   formatServerAddress,
   getCommandRisk,
+  getConnectCommand,
   getServerPanelState,
   getSetupProgress,
   isAllowedAgentHost,
@@ -98,6 +99,19 @@ describe('isPublicIpv4', () => {
     expect(isPublicIpv4('01.2.3.4')).toBe(false);
     expect(isPublicIpv4('::1')).toBe(false);
     expect(isPublicIpv4('example.com')).toBe(false);
+  });
+});
+
+describe('getConnectCommand', () => {
+  it('monta o connect e inclui a senha quando existe', () => {
+    expect(getConnectCommand('1.2.3.4:27015')).toBe('connect 1.2.3.4:27015');
+    expect(getConnectCommand('1.2.3.4:27015', '')).toBe('connect 1.2.3.4:27015');
+    expect(getConnectCommand('1.2.3.4:27015', 'mix123')).toBe('connect 1.2.3.4:27015; password mix123');
+  });
+
+  it('esconde a senha no texto exibido', () => {
+    expect(getConnectCommand('1.2.3.4:27015', 'mix123', true)).toBe('connect 1.2.3.4:27015; password ••••••');
+    expect(getConnectCommand('1.2.3.4:27015', undefined, true)).toBe('connect 1.2.3.4:27015');
   });
 });
 

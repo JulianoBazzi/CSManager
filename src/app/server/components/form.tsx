@@ -12,10 +12,12 @@ import { ServerConsole } from '~/app/server/components/console';
 import { ServerHeader } from '~/app/server/components/header';
 import { ServerInfo } from '~/app/server/components/info';
 import { ServerSetup } from '~/app/server/components/setup';
+import { getOfficialMap, getOfficialMapCover, getOfficialMapIcon } from '~/assets/cs2Maps';
 import Card from '~/components/Card';
 import Template from '~/components/Template';
-import { isServerAuthError, useServerStatus } from '~/services/hooks/useServer';
+import { isServerAuthError, useServerMapCover, useServerStatus } from '~/services/hooks/useServer';
 import { getServerPanelState, parseServerAddress, type ServerPanelState } from '~/utils/cs2Server';
+import { getMapName, getWorkshopIds, NO_WORKSHOP } from '~/utils/workshopCover';
 
 interface IServerFormProps {
   user: User;
@@ -42,6 +44,16 @@ export function ServerForm({ user }: IServerFormProps) {
   } else {
     state = getServerPanelState(status, isError);
   }
+
+  // Capa do mapa em jogo; com o CS2 parado, a do mapa inicial. Mapa da Valve tem capa e emblema no próprio
+  // app; os outros vêm da Steam Workshop.
+  const liveMap = state === 'online' ? getMapName(status?.game?.map) : '';
+  const workshop = getWorkshopIds(status);
+  const officialMap = getOfficialMap(liveMap || status?.config?.start_map);
+  const { data: workshopCover } = useServerMapCover(officialMap ? NO_WORKSHOP : workshop, liveMap);
+  const cover = officialMap
+    ? { title: officialMap.title, image: getOfficialMapCover(officialMap), icon: getOfficialMapIcon(officialMap) }
+    : workshopCover;
 
   // Máquina recém-criada: o setup ainda está instalando o CS2 (ou falhou); o console só faz sentido depois.
   const showSetup = state === 'installing' || state === 'setup_failed';
@@ -71,6 +83,7 @@ export function ServerForm({ user }: IServerFormProps) {
         host={address.host}
         status={status}
         state={state}
+        cover={cover}
         isFetching={isFetching}
         onEditAddress={() => setEditing(true)}
       />
@@ -113,7 +126,7 @@ export function ServerForm({ user }: IServerFormProps) {
           (showSetup ? (
             <ServerSetup host={address.host} status={status} state={state} />
           ) : (
-            <ServerConsole host={address.host} state={state} />
+            <ServerConsole host={address.host} state={state} workshop={workshop} />
           ))}
         <ServerInfo address={address} status={status} />
       </Grid>

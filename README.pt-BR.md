@@ -52,7 +52,7 @@ Aplicação web para gerenciar partidas e comunidades de Counter-Strike: cadastr
 | `POST /api/premier-rank` | Scrape do csstats.gg (via scrape.do) para o pico do Premier no CS2 |
 | `POST /api/comparative-messages` | Comentários gerados por IA para o comparativo de jogadores |
 | `GET /api/sweepstakes/[id]` | Retorna um sorteio com todos os placares e resultados por mapa |
-| `GET\|POST /api/server/[action]` | Proxy do painel do servidor CS2 (`access`, `status`, `setup`, `logs`, `cvars`, `command`, `service`): chamadas assinadas com HMAC ao agente na EC2; só e-mails admin |
+| `GET\|POST /api/server/[action]` | Proxy do painel do servidor CS2 (`access`, `status`, `setup`, `logs`, `cvars`, `command`, `service`): chamadas assinadas com HMAC ao agente na EC2; `cover` e `maps` buscam na Steam Workshop a capa do mapa e a coleção de mapas do servidor; só e-mails admin |
 
 ## Tecnologias
 

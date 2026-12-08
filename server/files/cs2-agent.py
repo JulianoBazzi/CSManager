@@ -39,7 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 from cs2common import RconAuthError, load_env, query_info, rcon_command  # noqa: E402
 
-AGENT_VERSION = '3'
+AGENT_VERSION = '4'
 SERVICE = 'cs2.service'
 SETUP_STATUS_FILE = '/var/lib/cs2-setup/status.json'  # gravado pelo setup.sh (write_status)
 SETUP_LOG_FILE = '/var/log/cs2-setup.log'
@@ -49,7 +49,7 @@ MAX_BODY = 16 * 1024
 MAX_SKEW_SECONDS = 60
 MAX_COMMAND_LENGTH = 512
 SAMPLE_INTERVAL = 5
-HISTORY_SIZE = 120  # 10 min com uma amostra a cada 5 s
+HISTORY_SIZE = 180  # 15 min com uma amostra a cada 5 s
 LOG_LIMIT = 500
 CVARS_TTL = 600
 MAX_CVARS = 6000
@@ -290,9 +290,33 @@ class Metrics:
 # --- Contexto e handlers -------------------------------------------------------------------------------
 
 
+def server_config(env):
+    """Configuração do cs2.env para o painel: nome, slots e mapa (valem com o CS2 parado) e a senha de entrada.
+
+    A senha de entrada é a única senha que sai do agente: o painel monta com ela o "connect …; password …"
+    que o admin repassa aos jogadores. Nos logs e no console ela continua mascarada.
+    """
+
+    def digits(key):
+        value = env.get(key, '')
+        return value if value.isascii() and value.isdigit() else ''
+
+    workshop_map = digits('CS2_WORKSHOP_MAP')
+    return {
+        'name': env.get('CS2_HOSTNAME', ''),
+        'max_players': int(digits('CS2_MAXPLAYERS') or 0),
+        # Com mapa da Workshop, o CS2_START_MAP não é usado (ver cs2-start.sh).
+        'start_map': '' if workshop_map else env.get('CS2_START_MAP', ''),
+        'workshop_map': workshop_map,
+        'workshop_collection': digits('CS2_WORKSHOP_COLLECTION'),
+        'password': env.get('CS2_SERVER_PASSWORD', ''),
+    }
+
+
 class Context:
     def __init__(self, env):
         self.game_port = int(env.get('CS2_PORT') or 27015)
+        self.config = server_config(env)
         self.rcon_password = env.get('CS2_RCON_PASSWORD', '')
         self.metrics = Metrics()
         # Valores que nunca saem pelo painel, mesmo que apareçam no console (ex.: linha de comando do CS2).
@@ -368,6 +392,7 @@ def handle_status(ctx, _query, _data):
     return 200, {
         'agent_version': AGENT_VERSION,
         'game_port': ctx.game_port,
+        'config': ctx.config,
         'service': service_status(),
         'game': query_info('127.0.0.1', ctx.game_port, timeout=1.0),
         'setup': read_setup_status(),

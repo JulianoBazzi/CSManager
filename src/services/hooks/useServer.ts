@@ -5,19 +5,23 @@ import type { IServerCvar } from '~/models/Server/IServerCommand';
 import type IServerLogs from '~/models/Server/IServerLogs';
 import type IServerSetupLog from '~/models/Server/IServerSetupLog';
 import type IServerStatus from '~/models/Server/IServerStatus';
-import type { ServerServiceAction } from '~/models/Server/IServerStatus';
+import type { IServerMapCover, ServerServiceAction } from '~/models/Server/IServerStatus';
 import { SERVER_PANEL_HEADER } from '~/utils/cs2Server';
+import type { IWorkshopIds, IWorkshopItem } from '~/utils/workshopCover';
 
 // Painel do servidor CS2: tudo passa pela rota /api/server/[action], que assina e repassa ao agente.
 export const QUERY_SERVER_ACCESS = 'server-access';
 export const QUERY_SERVER_STATUS = 'server-status';
 export const QUERY_SERVER_CVARS = 'server-cvars';
 export const QUERY_SERVER_SETUP = 'server-setup';
+export const QUERY_SERVER_COVER = 'server-cover';
+export const QUERY_SERVER_MAPS = 'server-maps';
 
 const STATUS_REFRESH_MS = 5_000;
 const STATUS_ERROR_REFRESH_MS = 15_000;
 const SETUP_REFRESH_MS = 2_000;
 const CVARS_STALE_MS = 10 * 60_000;
+const WORKSHOP_STALE_MS = 60 * 60_000;
 
 const serverApi = axios.create({ baseURL: '/api/server', headers: { [SERVER_PANEL_HEADER]: '1' } });
 
@@ -67,6 +71,20 @@ export async function getServerLogs(host: string, after?: string): Promise<IServ
 export async function getServerCvars(host: string): Promise<IServerCvar[]> {
   const { data } = await serverApi.get<{ cvars: IServerCvar[] }>('/cvars', { params: { host } });
   return data.cvars;
+}
+
+export async function getServerMapCover(collection: string, start: string, map: string): Promise<IServerMapCover> {
+  const { data } = await serverApi.get<IServerMapCover>('/cover', {
+    params: { collection: collection || undefined, start: start || undefined, map: map || undefined },
+  });
+  return data;
+}
+
+export async function getServerMaps(collection: string, start: string): Promise<IWorkshopItem[]> {
+  const { data } = await serverApi.get<{ maps: IWorkshopItem[] }>('/maps', {
+    params: { collection: collection || undefined, start: start || undefined },
+  });
+  return data.maps;
 }
 
 export async function sendServerCommand(host: string, command: string): Promise<string> {
@@ -124,6 +142,35 @@ export function useServerCvars(host: string | undefined, enabled: boolean) {
     queryFn: () => getServerCvars(host as string),
     enabled: !!host && enabled,
     staleTime: CVARS_STALE_MS,
+    retry: false,
+  });
+}
+
+/**
+ * Capa do mapa na Steam Workshop para o cabeçalho: a do mapa atual (`map`) ou, sem ele, a do mapa inicial.
+ * Só existe para servidor com coleção ou mapa da Workshop; sem capa, o cabeçalho fica no degradê.
+ */
+export function useServerMapCover(workshop: IWorkshopIds, map: string) {
+  const { collection, map: start } = workshop;
+
+  return useQuery({
+    queryKey: [QUERY_SERVER_COVER, collection, start, map],
+    queryFn: () => getServerMapCover(collection, start, map),
+    enabled: map ? !!(collection || start) : !!start,
+    staleTime: WORKSHOP_STALE_MS,
+    retry: false,
+  });
+}
+
+/** Mapas da coleção da Workshop do servidor (título, ID e capa), para o seletor de mapas e o autocomplete. */
+export function useServerMaps(workshop: IWorkshopIds) {
+  const { collection, map: start } = workshop;
+
+  return useQuery({
+    queryKey: [QUERY_SERVER_MAPS, collection, start],
+    queryFn: () => getServerMaps(collection, start),
+    enabled: !!(collection || start),
+    staleTime: WORKSHOP_STALE_MS,
     retry: false,
   });
 }

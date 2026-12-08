@@ -96,9 +96,6 @@ export function ServerCharts({ history, system }: IServerChartsProps) {
           color="purple.solid"
         />
       </Grid>
-      <Text color="gray.500" fontSize="xs" mt="3">
-        Últimos 10 minutos, uma amostra a cada 5 segundos.
-      </Text>
     </Card>
   );
 }

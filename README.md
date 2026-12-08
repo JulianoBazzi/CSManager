@@ -52,7 +52,7 @@ A web app to manage Counter-Strike matches and communities: register players, ru
 | `POST /api/premier-rank` | Scrape csstats.gg (via scrape.do) for CS2 Premier peaks |
 | `POST /api/comparative-messages` | AI-generated commentary for player comparisons |
 | `GET /api/sweepstakes/[id]` | Fetch a sweepstake with all map scores and results |
-| `GET\|POST /api/server/[action]` | CS2 server panel proxy (`access`, `status`, `setup`, `logs`, `cvars`, `command`, `service`): HMAC-signed calls to the agent on the EC2; admin emails only |
+| `GET\|POST /api/server/[action]` | CS2 server panel proxy (`access`, `status`, `setup`, `logs`, `cvars`, `command`, `service`): HMAC-signed calls to the agent on the EC2; `cover` and `maps` look up the map cover and the server's map collection on the Steam Workshop; admin emails only |
 
 ## Tech Stack
 

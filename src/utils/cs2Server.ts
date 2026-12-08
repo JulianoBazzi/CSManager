@@ -209,6 +209,18 @@ export function getServerPanelState(status?: IServerStatus, unreachable?: boolea
 
 export type ConsoleLineKind = 'log' | 'chat' | 'input' | 'output' | 'error' | 'system' | 'step';
 
+/**
+ * Comando que os jogadores colam no console do CS2 para entrar. Com `masked`, a senha vira bolinhas: é o
+ * texto que aparece na tela, enquanto o copiado leva a senha de verdade.
+ */
+export function getConnectCommand(endpoint: string, password?: string | null, masked = false): string {
+  if (!password) {
+    return `connect ${endpoint}`;
+  }
+
+  return `connect ${endpoint}; password ${masked ? '•'.repeat(6) : password}`;
+}
+
 /** Classifica uma linha do console do CS2 ou do log do setup para colorir no painel. */
 export function classifyLogLine(line: string): ConsoleLineKind {
   // Ex.: "[All Chat][Fulano (123)]: vai"

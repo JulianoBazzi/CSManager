@@ -2,12 +2,22 @@
 
 import { Box, Flex, Icon, IconButton, Separator, Stack, Text } from '@chakra-ui/react';
 import { formatBytes, formatPercentage, formatSecondsToDuration } from '@julianobazzi/utils';
-import { RiFileCopyLine } from 'react-icons/ri';
+import type { ElementType } from 'react';
+import {
+  RiComputerLine,
+  RiCpuLine,
+  RiDownload2Line,
+  RiFileCopyLine,
+  RiHardDrive2Line,
+  RiRam2Line,
+  RiTimerLine,
+  RiUpload2Line,
+} from 'react-icons/ri';
 
 import Card from '~/components/Card';
 import { useFeedback } from '~/contexts/FeedbackContext';
 import type IServerStatus from '~/models/Server/IServerStatus';
-import { formatServerAddress, type IServerAddress } from '~/utils/cs2Server';
+import { formatServerAddress, getConnectCommand, type IServerAddress } from '~/utils/cs2Server';
 
 interface IServerInfoProps {
   address: IServerAddress;
@@ -20,10 +30,22 @@ function bytes(value?: number) {
   return value === undefined ? EMPTY : formatBytes(value);
 }
 
-function InfoRow({ label, value, detail }: { label: string; value: string; detail?: string }) {
+interface IInfoRowProps {
+  icon: ElementType;
+  label: string;
+  value: string;
+  detail?: string;
+}
+
+function InfoRow({ icon: RowIcon, label, value, detail }: IInfoRowProps) {
   return (
-    <Flex justify="space-between" align="baseline" gap="3" py="3">
-      <Text color="gray.400">{label}</Text>
+    <Flex justify="space-between" align="center" gap="3" py="3">
+      <Flex align="center" gap="2.5" color="gray.400">
+        <Icon fontSize="lg" color="gray.500" aria-hidden>
+          <RowIcon />
+        </Icon>
+        <Text>{label}</Text>
+      </Flex>
       <Text fontWeight="bold" fontSize="lg" textAlign="right">
         {value}
         {detail && (
@@ -42,12 +64,15 @@ export function ServerInfo({ address, status }: IServerInfoProps) {
   const system = status?.system;
   // A porta do jogo informada pelo agente vale mais que a digitada (quem cola só o IP cai no padrão 27015).
   const endpoint = formatServerAddress({ host: address.host, port: status?.game_port ?? address.port });
-  const connect = `connect ${endpoint}`;
+  // O que vai para a área de transferência leva a senha; o que aparece na tela, não.
+  const password = status?.config?.password;
+  const connect = getConnectCommand(endpoint, password);
+  const connectLabel = getConnectCommand(endpoint, password, true);
 
-  async function copy(text: string) {
+  async function copyConnect() {
     try {
-      await navigator.clipboard.writeText(text);
-      successFeedbackToast('Copiado', text);
+      await navigator.clipboard.writeText(connect);
+      successFeedbackToast('Copiado', connectLabel);
     } catch (error) {
       errorFeedbackToast('Copiar', error);
     }
@@ -63,7 +88,13 @@ export function ServerInfo({ address, status }: IServerInfoProps) {
           <Text fontFamily="mono" fontWeight="bold" fontSize={{ base: 'xl', md: '2xl' }} truncate>
             {endpoint}
           </Text>
-          <IconButton aria-label="Copiar endereço" variant="outline" size="sm" onClick={() => copy(endpoint)}>
+          <IconButton
+            aria-label="Copiar o comando para entrar no servidor"
+            title="Copiar o comando para entrar no servidor"
+            variant="outline"
+            size="sm"
+            onClick={copyConnect}
+          >
             <Icon>
               <RiFileCopyLine />
             </Icon>
@@ -79,14 +110,14 @@ export function ServerInfo({ address, status }: IServerInfoProps) {
           bg="whiteAlpha.50"
           borderRadius="md"
           cursor="pointer"
-          onClick={() => copy(connect)}
+          onClick={copyConnect}
           title="Clique para copiar"
         >
           <Text color="gray.400" fontSize="xs">
             Entrar no servidor (clique para copiar)
           </Text>
           <Text fontFamily="mono" fontSize="sm">
-            {connect}
+            {connectLabel}
           </Text>
         </Box>
       </Stack>
@@ -95,17 +126,31 @@ export function ServerInfo({ address, status }: IServerInfoProps) {
 
       <Stack gap="0" separator={<Separator borderColor="gray.800" />}>
         <InfoRow
+          icon={RiTimerLine}
           label="Uptime do CS2"
           value={
             status?.service.uptime_seconds != null ? formatSecondsToDuration(status.service.uptime_seconds) : EMPTY
           }
         />
-        <InfoRow label="CPU" value={system?.cpu_percent !== undefined ? formatPercentage(system.cpu_percent) : EMPTY} />
-        <InfoRow label="Memória" value={bytes(system?.mem_used)} detail={bytes(system?.mem_total)} />
-        <InfoRow label="Disco" value={bytes(system?.disk_used)} detail={bytes(system?.disk_total)} />
-        <InfoRow label="Rede (entrada)" value={bytes(system?.net_rx_total)} />
-        <InfoRow label="Rede (saída)" value={bytes(system?.net_tx_total)} />
-        <InfoRow label="Máquina ligada há" value={system ? formatSecondsToDuration(system.uptime_seconds) : EMPTY} />
+        <InfoRow
+          icon={RiCpuLine}
+          label="CPU"
+          value={system?.cpu_percent !== undefined ? formatPercentage(system.cpu_percent) : EMPTY}
+        />
+        <InfoRow icon={RiRam2Line} label="Memória" value={bytes(system?.mem_used)} detail={bytes(system?.mem_total)} />
+        <InfoRow
+          icon={RiHardDrive2Line}
+          label="Disco"
+          value={bytes(system?.disk_used)}
+          detail={bytes(system?.disk_total)}
+        />
+        <InfoRow icon={RiDownload2Line} label="Rede (entrada)" value={bytes(system?.net_rx_total)} />
+        <InfoRow icon={RiUpload2Line} label="Rede (saída)" value={bytes(system?.net_tx_total)} />
+        <InfoRow
+          icon={RiComputerLine}
+          label="Máquina ligada há"
+          value={system ? formatSecondsToDuration(system.uptime_seconds) : EMPTY}
+        />
       </Stack>
     </Card>
   );

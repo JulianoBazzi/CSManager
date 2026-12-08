@@ -2,11 +2,15 @@ import { NextResponse } from 'next/server';
 
 import { CS2_AGENT_PORT, CS2_AGENT_SECRET } from '~/config/constants';
 import { callServerAgent, ServerAgentError } from '~/services/serverAgent';
+import { getWorkshopItems } from '~/services/steamWorkshop';
 import { getAuthUser, getPanelAuthUser, isServerPanelAdmin } from '~/utils/auth';
 import { isAllowedAgentHost, SERVER_PANEL_HEADER } from '~/utils/cs2Server';
+import { filterWorkshopItems, findWorkshopItem, isMapName, isWorkshopId } from '~/utils/workshopCover';
 
 // Proxy do painel /server para o agente do servidor CS2 (server/files/cs2-agent.py).
 // GET  access | status | setup | logs | cvars   (?host=<ip>[&after=<cursor>])
+// GET  cover | maps                            (?collection=<id>&start=<id>[&map=<nome>]): não vão ao agente,
+//                                               buscam na Steam Workshop a capa do mapa e a lista de mapas
 // POST command | service                ({ host, command } | { host, action })
 //
 // A sessão vem de um cookie, então toda ação (menos access) exige o header SERVER_PANEL_HEADER: um
@@ -107,6 +111,28 @@ async function proxy(host: string, method: 'GET' | 'POST', path: string, payload
   }
 }
 
+// Itens da coleção da Workshop do servidor (e do mapa inicial). `maps` devolve a lista em ordem alfabética;
+// `cover`, a capa do mapa atual ou, sem `map`, a do mapa inicial.
+async function workshop(action: 'cover' | 'maps', searchParams: URLSearchParams) {
+  const collection = searchParams.get('collection') ?? '';
+  const start = searchParams.get('start') ?? '';
+  const map = searchParams.get('map') ?? '';
+
+  if ((collection && !isWorkshopId(collection)) || (start && !isWorkshopId(start)) || (map && !isMapName(map))) {
+    return NextResponse.json({ error: 'Parâmetros inválidos.' }, { status: 400 });
+  }
+
+  const items = await getWorkshopItems(collection, start);
+
+  if (action === 'maps') {
+    return NextResponse.json({ maps: filterWorkshopItems(items, '', items.length) });
+  }
+
+  const item = map ? findWorkshopItem(map, items) : items.find(candidate => candidate.id === start);
+
+  return NextResponse.json({ title: item?.title ?? null, image: item?.image ?? null });
+}
+
 export async function GET(request: Request, { params }: IRouteParams) {
   const { action } = await params;
 
@@ -121,6 +147,11 @@ export async function GET(request: Request, { params }: IRouteParams) {
   }
 
   const { searchParams } = new URL(request.url);
+
+  if (action === 'cover' || action === 'maps') {
+    return workshop(action, searchParams);
+  }
+
   const host = searchParams.get('host');
 
   if (!isAllowedAgentHost(host)) {
