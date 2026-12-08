@@ -34,13 +34,13 @@ O arquivo [`aws-cloudformation.yaml`](aws-cloudformation.yaml) cria o Security G
 
 1. No console da AWS, abra **CloudFormation › Create stack › With new resources (standard)**.
 2. Escolha **Upload a template file** e envie o `server/aws-cloudformation.yaml`.
-3. **Stack name:** `cs2-server`. Esse também vai ser o nome do Launch Template.
+3. **Stack name:** `cs2-server`. Esse também vai ser o nome do Launch Template; se já existir um com esse nome na região, exclua o antigo antes, senão a stack falha.
 4. Preencha os parâmetros:
    - **Token do servidor (GSLT)** e **Segredo do painel**: os dos passos 1 e 2. Ficam ocultos na tela do CloudFormation.
    - **Senha para entrar no servidor:** opcional. Vazia, o servidor fica aberto para quem tiver o IP.
    - **VPC:** a VPC padrão da conta. **Subnet:** qualquer uma dessa VPC.
    - **IP para SSH** e **Key pair** são opcionais. Deixe vazios se não for entrar na máquina.
-   - O resto já vem preenchido: `c8i.large`, 60 min de ociosidade e branch `master`.
+   - O resto já vem preenchido: `c8i.large`, 14 jogadores, 60 min de ociosidade e branch `master`.
 5. Clique em Next, Next e **Submit**. Em cerca de 1 minuto a stack fica `CREATE_COMPLETE`.
 
 O que o template configura:
@@ -57,7 +57,7 @@ As portas do Security Group são fixas: se mudar `CS2_PORT` ou `CS2_AGENT_PORT`,
 
 A porta 27080 fica aberta para qualquer origem porque a Vercel não tem IP fixo. O agente só aceita requisições assinadas com o `CS2_AGENT_SECRET` e recusa as repetidas ou com mais de 60 segundos. O RCON é usado só de dentro da máquina, então a porta TCP 27015 fica fechada.
 
-Para trocar o token, o segredo, a senha ou a ociosidade: **CloudFormation › cs2-server › Update › Use existing template** e mude os parâmetros. Isso cria uma versão nova do Launch Template; ao lançar, confira se a versão escolhida é a mais nova.
+Para trocar o token, o segredo, a senha, o máximo de jogadores ou a ociosidade: **CloudFormation › cs2-server › Update › Use existing template** e mude os parâmetros. Isso cria uma versão nova do Launch Template; ao lançar, confira se a versão escolhida é a mais nova.
 
 <details>
 <summary>Sem CloudFormation (manual)</summary>

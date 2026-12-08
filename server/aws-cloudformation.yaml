@@ -4,6 +4,8 @@ Description: >-
   Toda segunda: EC2 > Launch Templates > cs2-server > Launch instance from template. Ver server/README.md.
 
 # Este arquivo vai para o GitHub: o token e o segredo entram como parâmetros na hora de criar a stack, nunca aqui.
+# Textos que o console mostra (Description, labels, ConstraintDescription) e o User Data ficam sem acento:
+# o CloudFormation troca caractere não ASCII por "?".
 # NoEcho só esconde os valores na tela do CloudFormation: eles ficam em texto puro no User Data do Launch
 # Template, legível por quem tem acesso de leitura ao EC2 desta conta.
 
@@ -11,14 +13,14 @@ Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label:
-          default: Segredos (ficam só na AWS)
+          default: Segredos (ficam so na AWS)
         Parameters: [Gslt, AgentSecret, ServerPassword]
       - Label:
           default: Rede
         Parameters: [VpcId, SubnetId, SshCidr, KeyName]
       - Label:
           default: Servidor
-        Parameters: [InstanceType, IdleMinutes, RepoRef]
+        Parameters: [InstanceType, MaxPlayers, IdleMinutes, RepoRef]
     ParameterLabels:
       Gslt:
         default: Token do servidor (GSLT)
@@ -35,9 +37,11 @@ Metadata:
       KeyName:
         default: Key pair para SSH (opcional)
       InstanceType:
-        default: Tipo da instância
+        default: Tipo da instancia
+      MaxPlayers:
+        default: Maximo de jogadores
       IdleMinutes:
-        default: Minutos sem jogadores até excluir a máquina
+        default: Minutos sem jogadores ate excluir a maquina
       RepoRef:
         default: Branch do GitHub
 
@@ -47,53 +51,59 @@ Parameters:
     NoEcho: true
     MinLength: 16
     AllowedPattern: '^[A-Za-z0-9]+$'
-    ConstraintDescription: só letras e números, como o token gerado pela Steam.
+    ConstraintDescription: so letras e numeros, como o token gerado pela Steam.
     Description: Gere em https://steamcommunity.com/dev/managegameservers com o App ID 730.
   AgentSecret:
     Type: String
     NoEcho: true
     AllowedPattern: '^[A-Za-z0-9_-]{16,}$'
     ConstraintDescription: 16 ou mais caracteres [A-Za-z0-9_-]. Gere com openssl rand -hex 32.
-    Description: Gere com openssl rand -hex 32. O mesmo valor vai na variável CS2_AGENT_SECRET da Vercel.
+    Description: Gere com openssl rand -hex 32. O mesmo valor vai na variavel CS2_AGENT_SECRET da Vercel.
   ServerPassword:
     Type: String
     NoEcho: true
     Default: ''
     AllowedPattern: '^[A-Za-z0-9_-]*$'
-    ConstraintDescription: só letras, números, _ e -, sem espaços.
+    ConstraintDescription: so letras, numeros, _ e -, sem espacos.
     Description: 'Vazio = servidor aberto. Com senha, os amigos entram com: connect IP:27015; password SENHA'
   VpcId:
     Type: AWS::EC2::VPC::Id
-    Description: Use a VPC padrão da conta.
+    Description: Use a VPC padrao da conta.
   SubnetId:
     Type: AWS::EC2::Subnet::Id
-    Description: Qualquer subnet da VPC escolhida acima (na VPC padrão, todas são públicas).
+    Description: Qualquer subnet da VPC escolhida acima (na VPC padrao, todas sao publicas).
   SshCidr:
     Type: String
     Default: ''
     AllowedPattern: '^$|^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
-    ConstraintDescription: 'formato IP/máscara, ex.: 200.100.50.25/32'
+    ConstraintDescription: 'formato IP/mascara, ex.: 200.100.50.25/32'
     Description: 'Ex.: 200.100.50.25/32 (seu IP + /32). Vazio = porta 22 fechada.'
   KeyName:
     Type: String
     Default: ''
-    Description: Nome de um key pair já criado no EC2. Vazio = sem SSH por chave.
+    Description: Nome de um key pair ja criado no EC2. Vazio = sem SSH por chave.
   InstanceType:
     Type: String
     Default: c8i.large
     AllowedPattern: '^[a-z0-9]+\.[a-z0-9]+$'
-    Description: Precisa ser x86 (Intel/AMD). Se a c8i.large não existir na região, use c7i.large.
+    Description: Precisa ser x86 (Intel/AMD). Se a c8i.large nao existir na regiao, use c7i.large.
+  MaxPlayers:
+    Type: String
+    Default: '14'
+    AllowedPattern: '^[0-9]{1,2}$'
+    ConstraintDescription: numero inteiro de 1 a 64.
+    Description: Vale tambem no competitivo (o padrao do CS2 e 10).
   IdleMinutes:
     Type: String
     Default: '60'
     AllowedPattern: '^[0-9]{1,4}$'
-    ConstraintDescription: número inteiro de minutos, sem vírgula ou ponto.
-    Description: Com 0, a máquina nunca se exclui sozinha (nem quando a instalação falha).
+    ConstraintDescription: numero inteiro de minutos, sem virgula ou ponto.
+    Description: Com 0, a maquina nunca se exclui sozinha (nem quando a instalacao falha).
   RepoRef:
     Type: String
     Default: master
     AllowedPattern: '^[A-Za-z0-9._/-]+$'
-    Description: Branch de onde vêm o setup, o plugin, os CFGs e o agente.
+    Description: Branch de onde vem o setup, o plugin, os CFGs e o agente.
 
 Conditions:
   HasSsh: !Not [!Equals [!Ref SshCidr, '']]
@@ -175,9 +185,10 @@ Resources:
             export CS2_GSLT="${Gslt}"
             export CS2_AGENT_SECRET="${AgentSecret}"
             export CS2_SERVER_PASSWORD="${ServerPassword}"
+            export CS2_MAXPLAYERS="${MaxPlayers}"
             export CS2_IDLE_MINUTES="${IdleMinutes}"
             export CS2_REPO_REF="${RepoRef}"
-            # Se o download falhar (ex.: branch errada), desliga em 30 min para a máquina não ficar cobrando à toa.
+            # Se o download falhar (ex.: branch errada), desliga em 30 min para a maquina nao ficar cobrando a toa.
             if ! curl -fsSL --retry 3 "https://raw.githubusercontent.com/JulianoBazzi/CSManager/${RepoRef}/server/setup.sh" -o /root/cs2-setup.sh; then
               echo "[ERRO] Nao consegui baixar o setup.sh; desligando em 30 min. Para cancelar: sudo shutdown -c" >&2
               shutdown -h +30 || true
