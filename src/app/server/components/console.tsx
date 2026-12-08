@@ -48,7 +48,13 @@ import {
   SERVER_PANEL_STATES,
   type ServerPanelState,
 } from '~/utils/cs2Server';
-import { filterOfficialMaps, filterWorkshopItems, getMapArgument, type IWorkshopIds } from '~/utils/workshopCover';
+import {
+  filterOfficialMaps,
+  filterWorkshopItems,
+  getMapArgument,
+  type IWorkshopIds,
+  resolveMapCommand,
+} from '~/utils/workshopCover';
 
 const MAX_LINES = 1500;
 const MAX_HISTORY = 50;
@@ -345,6 +351,34 @@ export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
     submit(command, false, title);
   }
 
+  // Enter no campo. Comando de mapa com o nome pela metade não vai como está (o CS2 abriria o primeiro
+  // arquivo parecido): vale o mapa destacado na lista ou, com a lista fechada, o mais parecido.
+  function submitInput() {
+    const resolution = resolveMapCommand(input, cs2OfficialMaps, maps ?? []);
+
+    if (!resolution || resolution.kind === 'exact') {
+      submit(input);
+      return;
+    }
+
+    const highlighted = showSuggestions ? suggestions[activeSuggestion] : undefined;
+
+    if (highlighted) {
+      submit(highlighted.value, false, highlighted.label);
+    } else if (resolution.kind === 'match') {
+      submit(resolution.command, false, resolution.title);
+    } else {
+      stick();
+      appendLines(
+        [
+          `Mapa "${resolution.term}" não encontrado${mapsLoading ? ' (a lista da Workshop ainda está carregando)' : ''}. ` +
+            'Use o nome completo (ex.: de_dust2), o ID da Workshop ou o botão Mapas.',
+        ],
+        'error'
+      );
+    }
+  }
+
   function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
     if (showSuggestions) {
       if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
@@ -376,7 +410,7 @@ export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
 
     if (event.key === 'Enter') {
       event.preventDefault();
-      submit(input);
+      submitInput();
     }
   }
 

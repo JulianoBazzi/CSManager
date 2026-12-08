@@ -191,3 +191,53 @@ export function filterWorkshopItems(items: IWorkshopItem[], search: string, limi
 
   return [...starts, ...contains].slice(0, limit);
 }
+
+export type IMapCommandResolution =
+  /** Nome completo ou ID: pode ir como foi digitado. */
+  | { kind: 'exact' }
+  /** Pedaço de nome ou título: o comando certo é o do mapa mais parecido da lista. */
+  | { kind: 'match'; command: string; title: string }
+  /** Não parece com nenhum mapa conhecido. */
+  | { kind: 'unknown'; term: string };
+
+const FULL_MAP_NAME_RE = new RegExp(`${MAP_PREFIX_RE.source}[a-z0-9_]+$`);
+
+/**
+ * Confere o mapa de um comando de trocar de mapa antes de enviar. O `map` do CS2 aceita pedaço de nome e abre
+ * o primeiro arquivo parecido: `map est` carregava `ui/icon_generation_basic_test_using_prefab`. Por isso,
+ * texto que não é um nome completo nem um ID vira o mapa mais parecido da lista (o mesmo que o autocomplete
+ * mostra primeiro), e o que não parece com nada não é enviado. Devolve null se não for um comando de mapa.
+ */
+export function resolveMapCommand(
+  input: string,
+  officialMaps: IOfficialMap[],
+  workshopItems: IWorkshopItem[]
+): IMapCommandResolution | null {
+  const argument = getMapArgument(input);
+
+  if (!argument?.term) {
+    return null;
+  }
+
+  const { command, term } = argument;
+  const name = term.toLowerCase();
+
+  if ((argument.workshop && isWorkshopId(term)) || (argument.official && officialMaps.some(map => map.name === name))) {
+    return { kind: 'exact' };
+  }
+
+  const official = argument.official ? filterOfficialMaps(officialMaps, term)[0] : undefined;
+
+  if (official) {
+    return { kind: 'match', command: `${command} ${official.name}`, title: official.title };
+  }
+
+  const fromWorkshop = argument.workshop ? filterWorkshopItems(workshopItems, term, 1)[0] : undefined;
+
+  if (fromWorkshop) {
+    return { kind: 'match', command: `${command} ${fromWorkshop.id}`, title: fromWorkshop.title };
+  }
+
+  // Mapa com nome de arquivo completo que não está nas listas (ex.: um da Workshop já baixado): o servidor decide.
+  return argument.official && FULL_MAP_NAME_RE.test(name) ? { kind: 'exact' } : { kind: 'unknown', term };
+}

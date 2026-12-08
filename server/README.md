@@ -113,7 +113,7 @@ Dentro do jogo, só os SteamIDs autorizados em `plugin/CSManagerPlugin.cs` podem
 |---|---|
 | `csm_start_mix` | executa `mix.cfg`. Atenção: ele remove todos os bots |
 | `csm_start_x1` | executa `x1.cfg` |
-| `csm_map <mapa ou id da workshop>` | troca o mapa |
+| `csm_map <mapa ou id da workshop>` | troca o mapa. O nome precisa ser o completo (`de_dust2`); se o mapa não existe, avisa e não troca |
 | `csm_score <id do sorteio>` | mostra o placar do sorteio no chat |
 | `csm_bot <ct\|tr> [quantidade] [easy\|normal\|hard\|expert]` | adiciona bots (`t` também vale para TR). Padrão: 1 bot expert. Ex.: `csm_bot ct 2` |
 | `csm_bot_kick [ct\|tr]` | remove os bots de um lado ou, sem argumento, de todos |
@@ -129,7 +129,7 @@ Detalhes que pegam:
 
 Na página **Servidor** do CSManager, informe o IP da máquina (fica salvo no navegador; muda cada vez que ela liga). Dá para:
 
-- ver o console do CS2 ao vivo e mandar comandos, com autocomplete (↑↓ navega, Tab completa, Enter envia). A lista junta os comandos comentados em pt-BR com o `cvarlist` do próprio servidor; depois de `csm_map`, ela mostra os mapas da Valve e os da coleção da Workshop (estes completam com o ID);
+- ver o console do CS2 ao vivo e mandar comandos, com autocomplete (↑↓ navega, Tab completa, Enter envia). A lista junta os comandos comentados em pt-BR com o `cvarlist` do próprio servidor; depois de `csm_map`, ela mostra os mapas da Valve e os da coleção da Workshop (estes completam com o ID). Com o nome do mapa pela metade, o Enter envia o mapa destacado na lista, e o que não parece com nenhum mapa não é enviado;
 - escolher o mapa pelo botão **Mapas**, que lista os mapas da Valve e a coleção da Workshop, todos com capa;
 - comandos que derrubam o servidor ou encerram a partida (`quit`, troca de mapa, `csm_start_mix`…) pedem confirmação;
 - acompanhar a instalação de uma máquina nova (etapas, download do CS2 e log);

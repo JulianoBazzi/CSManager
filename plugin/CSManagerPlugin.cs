@@ -16,7 +16,7 @@ namespace CSManagerPlugin;
 public class CSManagerPlugin : BasePlugin
 {
     public override string ModuleName => "CSManager Plugin";
-    public override string ModuleVersion => "1.0.8";
+    public override string ModuleVersion => "1.0.9";
     public override string ModuleAuthor => "Bazzi Solutions";
     public override string ModuleDescription => "Exibe dados do CSManager no servidor";
 
@@ -205,6 +205,14 @@ public class CSManagerPlugin : BasePlugin
             {
                 Console.WriteLine("[CSManager Plugin] csm_map: nome de mapa rejeitado (caracteres inválidos).");
                 command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Nome do mapa inválido! Use só letras, números e _ (ex.: de_dust2) ou o ID da Workshop.");
+                return;
+            }
+
+            // O "map" do CS2 aceita pedaço de nome: "est" abria um mapa interno de teste. Só o nome exato vale.
+            if (!Server.IsMapValid(mapName))
+            {
+                Console.WriteLine($"[CSManager Plugin] csm_map: mapa não encontrado: {mapName}");
+                command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Mapa \"{mapName}\" não encontrado! Use o nome completo (ex.: de_dust2) ou o ID da Workshop.");
                 return;
             }
 

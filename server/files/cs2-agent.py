@@ -56,6 +56,7 @@ CVARS_TTL = 600
 MAX_CVARS = 6000
 MAX_CONNECTIONS = 32  # a porta fica aberta à internet: conexões além disso são recusadas na hora
 REDACTED = '••••••'
+LOGON_TOKEN_RE = re.compile(r"(logon token ')[^']*(')")
 
 ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 CURSOR_RE = re.compile(r'^[A-Za-z0-9=;_\-]{1,512}$')
@@ -354,7 +355,8 @@ class Context:
     def redact(self, line):
         for secret in self.secrets:
             line = line.replace(secret, REDACTED)
-        return line
+        # O CS2 anuncia o login na Steam com o começo do GSLT: "logon token 'ABCD1234xxxx…'".
+        return LOGON_TOKEN_RE.sub(r'\g<1>' + REDACTED + r'\g<2>', line)
 
     def rcon(self, command, **timeouts):
         return rcon_command(self.game_port, self.rcon_password, command, **timeouts)
