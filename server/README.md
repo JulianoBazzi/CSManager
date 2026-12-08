@@ -15,7 +15,7 @@ A máquina sobe pronta em cerca de 10 a 20 minutos. O que mais demora é baixar 
 
 ### 1. Token do servidor (GSLT)
 
-Gere o token em <https://steamcommunity.com/dev/managegameservers>, com o App ID **730**. Ele fica **só** na AWS, nunca neste repositório, que é público.
+Gere o token em <https://steamcommunity.com/dev/managegameservers>, com o App ID **730**. Ele fica **só** na AWS, nunca neste repositório, que é público. A Steam expira o token que fica muito tempo sem uso; nesse caso é só clicar em **Regenerate token** na mesma página e trocar o valor na AWS (veja *Problemas comuns*).
 
 Na AWS, o token e o segredo do painel ficam em texto puro no User Data do Launch Template. Quem tem acesso de leitura ao EC2 da conta consegue ver os dois; se mais alguém usa a conta, considere isso.
 
@@ -128,7 +128,8 @@ Na página **Servidor** do CSManager, informe o IP da semana (fica salvo no nave
 - comandos que derrubam o servidor ou encerram a partida (`quit`, troca de mapa, `csm_start_mix`…) pedem confirmação;
 - acompanhar a instalação de uma máquina nova (etapas, download do CS2 e log);
 - **Iniciar**, **Reiniciar** (já atualiza o CS2 e os mods), **Parar** e **Forçar** (mata o processo) o serviço `cs2`;
-- acompanhar CPU, memória, disco, rede, jogadores e mapa.
+- acompanhar CPU, memória, disco, rede, jogadores e mapa;
+- ver o custo estimado da máquina desde que ligou, em dólar (instância, disco e IP público, pelos preços de tabela da AWS; sem impostos nem tráfego de saída).
 
 O painel não liga nem desliga a EC2: só controla o CS2 dentro dela. Tokens e senhas aparecem como `••••••` no console, no log da instalação e no autocomplete.
 
@@ -152,9 +153,9 @@ sudo nano /etc/cs2/cs2.env              # muda a configuração (depois: restart
 |---|---|---|
 | `CS2_GSLT` | — | **obrigatória**: token do servidor |
 | `CS2_HOSTNAME` | `COVID-19 - powered by Bazzi` | nome do servidor |
-| `CS2_WORKSHOP_MAP` | `3070923343` | mapa inicial da Workshop |
+| `CS2_WORKSHOP_MAP` | `3070923343` | mapa da Workshop carregado logo depois do start (vazio = fica no `CS2_START_MAP`) |
 | `CS2_WORKSHOP_COLLECTION` | `3095446482` | coleção da Workshop |
-| `CS2_START_MAP` | `de_dust2` | mapa inicial quando `CS2_WORKSHOP_MAP` está vazio |
+| `CS2_START_MAP` | `de_dust2` | mapa da Valve com que o servidor sobe; fica nele enquanto o da Workshop baixa, ou se o download falhar |
 | `CS2_MAXPLAYERS` | `14` | máximo de jogadores, também liberado no competitivo. Mudar depois do setup exige rodar o setup de novo |
 | `CS2_PORT` | `27015` | porta do jogo |
 | `CS2_SERVER_PASSWORD` | — | senha para entrar no servidor (letras, números, `_` e `-`); vazia = aberto |
@@ -187,6 +188,7 @@ Com a máquina já no ar, dá para reaplicar tudo com `sudo bash /root/cs2-setup
 - **Setup falhou:** o painel mostra a etapa e o fim do log; o log completo fica em `/var/log/cs2-setup.log`. A máquina agenda o desligamento para daqui a `CS2_IDLE_MINUTES` minutos, para não ficar cobrando, mesmo quando a falha é logo no início (token de exemplo, disco pequeno). Para cancelar e investigar, rode `sudo shutdown -c`; rodar o setup de novo também cancela. Se a falha for antes de o agente subir, o painel fica sem resposta: veja o motivo em EC2 › **Get system log**.
 - **Sem SSH configurado** não há como entrar na máquina: os comandos desta página que usam `sudo` precisam do IP para SSH e do key pair informados na stack.
 - **O CS2 não sobe depois de um update da Valve**, o que costuma quebrar o Metamod ou o CounterStrikeSharp por algumas horas: primeiro tente **Reiniciar**, que já baixa a correção se ela tiver saído. Se ainda não saiu, troque `CS2_DISABLE_MODS="1"` em `/etc/cs2/cs2.env` e rode `sudo systemctl restart cs2`. O servidor sobe sem plugin.
+- **O servidor sobe no `de_dust2` e não troca para o mapa da Workshop, ou ninguém consegue entrar:** quase sempre é o login na Steam. No console do painel aparece `Could not establish connection to Steam servers` e o `status` mostra `disconnected from Steam3`. O motivo exato fica em `sudo grep -i "token\|logon" /home/steam/Steam/logs/connection_log_27015.txt`; `Gameserver login token expired` é o GSLT expirado. Gere outro (passo 1), troque `CS2_GSLT` em `/etc/cs2/cs2.env`, rode `sudo systemctl restart cs2` e atualize também o parâmetro da stack, para as próximas máquinas.
 - **O plugin não compilou:** o servidor sobe sem ele e o painel mostra um aviso. O log fica em `/var/log/cs2-plugin-build.log`.
 - **Painel sem resposta:** numa máquina recém-criada, espere 2 a 3 minutos (o agente sobe depois dos pacotes do sistema). Depois disso, confira se a porta TCP 27080 está liberada no Security Group e se o agente está rodando (`systemctl status cs2-agent`). Se o `CS2_AGENT_SECRET` da Vercel for diferente do informado na AWS, o painel avisa que o agente recusou a assinatura.
 - **Desconhecidos entrando no servidor:** defina `CS2_SERVER_PASSWORD`. Quem entra conta como jogador e impede o auto-desligar.

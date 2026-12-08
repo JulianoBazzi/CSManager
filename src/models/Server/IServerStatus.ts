@@ -39,6 +39,12 @@ export interface IServerConfig {
   password: string;
 }
 
+/** Tipo e região da EC2, lidos pelo agente no IMDS; vazios fora da AWS. */
+export interface IServerMachine {
+  instance_type: string;
+  region: string;
+}
+
 /** Capa do mapa: da Steam Workshop (GET /api/server/cover) ou dos mapas da Valve; tudo null quando não há. */
 export interface IServerMapCover {
   title: string | null;
@@ -78,6 +84,8 @@ interface IServerStatus {
   game_port: number;
   /** Ausente em agentes antigos (até a versão 3). */
   config?: IServerConfig;
+  /** Ausente em agentes antigos (até a versão 3). */
+  machine?: IServerMachine;
   service: {
     state: ServerServiceState;
     sub_state: string;

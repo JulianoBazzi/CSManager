@@ -9,6 +9,7 @@ import {
   RiDownload2Line,
   RiFileCopyLine,
   RiHardDrive2Line,
+  RiMoneyDollarCircleLine,
   RiRam2Line,
   RiTimerLine,
   RiUpload2Line,
@@ -18,6 +19,7 @@ import Card from '~/components/Card';
 import { useFeedback } from '~/contexts/FeedbackContext';
 import type IServerStatus from '~/models/Server/IServerStatus';
 import { formatServerAddress, getConnectCommand, type IServerAddress } from '~/utils/cs2Server';
+import { estimateMachineCost, formatUsd } from '~/utils/ec2Cost';
 
 interface IServerInfoProps {
   address: IServerAddress;
@@ -35,11 +37,13 @@ interface IInfoRowProps {
   label: string;
   value: string;
   detail?: string;
+  /** Explicação que aparece ao passar o mouse na linha. */
+  title?: string;
 }
 
-function InfoRow({ icon: RowIcon, label, value, detail }: IInfoRowProps) {
+function InfoRow({ icon: RowIcon, label, value, detail, title }: IInfoRowProps) {
   return (
-    <Flex justify="space-between" align="center" gap="3" py="3">
+    <Flex justify="space-between" align="center" gap="3" py="3" title={title}>
       <Flex align="center" gap="2.5" color="gray.400">
         <Icon fontSize="lg" color="gray.500" aria-hidden>
           <RowIcon />
@@ -62,6 +66,7 @@ function InfoRow({ icon: RowIcon, label, value, detail }: IInfoRowProps) {
 export function ServerInfo({ address, status }: IServerInfoProps) {
   const { successFeedbackToast, errorFeedbackToast } = useFeedback();
   const system = status?.system;
+  const cost = estimateMachineCost(status);
   // A porta do jogo informada pelo agente vale mais que a digitada (quem cola só o IP cai no padrão 27015).
   const endpoint = formatServerAddress({ host: address.host, port: status?.game_port ?? address.port });
   // O que vai para a área de transferência leva a senha; o que aparece na tela, não.
@@ -151,6 +156,18 @@ export function ServerInfo({ address, status }: IServerInfoProps) {
           label="Máquina ligada há"
           value={system ? formatSecondsToDuration(system.uptime_seconds) : EMPTY}
         />
+        {cost && (
+          <InfoRow
+            icon={RiMoneyDollarCircleLine}
+            label="Custo estimado"
+            value={formatUsd(cost.total)}
+            detail={`${formatUsd(cost.hourly, 3)} por hora`}
+            title={
+              `Estimativa desde que a máquina ligou: ${cost.instanceType} em ${cost.region}` +
+              `${cost.diskGb ? `, disco de ${cost.diskGb} GB` : ''} e IP público. Não inclui impostos nem tráfego de saída.`
+            }
+          />
+        )}
       </Stack>
     </Card>
   );

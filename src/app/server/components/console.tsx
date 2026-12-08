@@ -16,7 +16,19 @@ import {
 } from '@chakra-ui/react';
 import { useInterval, useLocalStorage, usePageVisibility } from '@julianobazzi/nextjs-utils';
 import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { RiEraserLine, RiMap2Line, RiPauseLine, RiPlayLine, RiSearchLine } from 'react-icons/ri';
+import {
+  RiCrosshair2Line,
+  RiDeleteBinLine,
+  RiEraserLine,
+  RiFileCopyLine,
+  RiInformationLine,
+  RiMap2Line,
+  RiPauseLine,
+  RiPlayLine,
+  RiRobot2Line,
+  RiSearchLine,
+  RiSwordLine,
+} from 'react-icons/ri';
 
 import { ServerMapsModal, type ServerMapsModalHandle } from '~/app/server/components/maps-modal';
 import { useStickToBottom } from '~/app/server/components/use-stick-to-bottom';
@@ -24,6 +36,7 @@ import { cs2Commands } from '~/assets/cs2Commands';
 import { cs2OfficialMaps, getOfficialMapCover } from '~/assets/cs2Maps';
 import { Alert, type AlertHandle } from '~/components/Alert';
 import Card from '~/components/Card';
+import { useFeedback } from '~/contexts/FeedbackContext';
 import { getServerLogs, sendServerCommand, useServerCvars, useServerMaps } from '~/services/hooks/useServer';
 import {
   type ConsoleLineKind,
@@ -44,12 +57,12 @@ const LOGS_REFRESH_MS = 2_000;
 const MAX_MAP_SUGGESTIONS = 100;
 
 const QUICK_COMMANDS = [
-  { label: 'Iniciar mix', command: 'csm_start_mix' },
-  { label: 'Iniciar x1', command: 'csm_start_x1' },
-  { label: '+ Bot CT', command: 'csm_bot ct' },
-  { label: '+ Bot TR', command: 'csm_bot tr' },
-  { label: 'Remover bots', command: 'csm_bot_kick' },
-  { label: 'Status', command: 'status' },
+  { label: 'Iniciar MIX', command: 'csm_start_mix', icon: RiSwordLine },
+  { label: 'Iniciar X1', command: 'csm_start_x1', icon: RiCrosshair2Line },
+  { label: 'Adicionar Bot CT', command: 'csm_bot ct', icon: RiRobot2Line },
+  { label: 'Adicionar Bot TR', command: 'csm_bot tr', icon: RiRobot2Line },
+  { label: 'Remover bots', command: 'csm_bot_kick', icon: RiDeleteBinLine },
+  { label: 'Status', command: 'status', icon: RiInformationLine },
 ];
 
 export const CONSOLE_LINE_COLORS: Record<ConsoleLineKind, string> = {
@@ -117,6 +130,7 @@ interface IServerConsoleProps {
 
 export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
   const visible = usePageVisibility();
+  const { successFeedbackToast, errorFeedbackToast } = useFeedback();
   const [autocomplete, setAutocomplete] = useLocalStorage('csm.server.autocomplete', true);
   const [history, setHistory] = useLocalStorage<string[]>('csm.server.history', []);
 
@@ -310,6 +324,16 @@ export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
     }
   }
 
+  // Copia o que está na tela: com filtro ligado, só as linhas filtradas.
+  async function copyConsole() {
+    try {
+      await navigator.clipboard.writeText(visibleLines.map(line => line.text).join('\n'));
+      successFeedbackToast('Console', `${visibleLines.length} linha(s) copiada(s).`);
+    } catch (error) {
+      errorFeedbackToast('Console', error);
+    }
+  }
+
   function complete(suggestion: ISuggestion) {
     setInput(suggestion.value);
     setDismissed(!suggestion.keepOpen);
@@ -461,6 +485,18 @@ export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
             </Icon>
           </IconButton>
           <IconButton
+            aria-label="Copiar o texto do console"
+            title="Copiar o texto do console"
+            size="sm"
+            variant="ghost"
+            disabled={visibleLines.length === 0}
+            onClick={copyConsole}
+          >
+            <Icon>
+              <RiFileCopyLine />
+            </Icon>
+          </IconButton>
+          <IconButton
             aria-label="Limpar o console"
             title="Limpar o console"
             size="sm"
@@ -484,6 +520,9 @@ export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
             title={item.command}
             onClick={() => submit(item.command)}
           >
+            <Icon>
+              <item.icon />
+            </Icon>
             {item.label}
           </Button>
         ))}
@@ -491,7 +530,7 @@ export function ServerConsole({ host, state, workshop }: IServerConsoleProps) {
           size="xs"
           variant="outline"
           disabled={sending}
-          title="Escolher um mapa da coleção da Workshop"
+          title="Escolher um mapa da Valve ou da Workshop"
           onClick={() => mapsModalRef.current?.onOpenModal()}
         >
           <Icon>

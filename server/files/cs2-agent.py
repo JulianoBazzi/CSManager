@@ -31,6 +31,7 @@ import sys
 import threading
 import time
 import traceback
+import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
@@ -313,10 +314,33 @@ def server_config(env):
     }
 
 
+def read_machine():
+    """Tipo e região da EC2 (IMDSv2), para a estimativa de custo do painel. Fora da AWS, tudo vazio."""
+    base = 'http://169.254.169.254/latest'
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))  # o IMDS nunca passa por proxy
+
+    def fetch(path, method='GET', headers=None):
+        request = urllib.request.Request(f'{base}/{path}', method=method, headers=headers or {})
+        with opener.open(request, timeout=2) as response:
+            return response.read(256).decode('ascii', 'replace').strip()
+
+    machine = {'instance_type': '', 'region': ''}
+    try:
+        token = {'X-aws-ec2-metadata-token': fetch('api/token', 'PUT', {'X-aws-ec2-metadata-token-ttl-seconds': '60'})}
+        for key, path in (('instance_type', 'meta-data/instance-type'), ('region', 'meta-data/placement/region')):
+            value = fetch(path, headers=token)
+            if re.fullmatch(r'[a-z0-9.-]{1,32}', value):
+                machine[key] = value
+    except (OSError, ValueError):
+        pass
+    return machine
+
+
 class Context:
     def __init__(self, env):
         self.game_port = int(env.get('CS2_PORT') or 27015)
         self.config = server_config(env)
+        self.machine = read_machine()
         self.rcon_password = env.get('CS2_RCON_PASSWORD', '')
         self.metrics = Metrics()
         # Valores que nunca saem pelo painel, mesmo que apareçam no console (ex.: linha de comando do CS2).
@@ -393,6 +417,7 @@ def handle_status(ctx, _query, _data):
         'agent_version': AGENT_VERSION,
         'game_port': ctx.game_port,
         'config': ctx.config,
+        'machine': ctx.machine,
         'service': service_status(),
         'game': query_info('127.0.0.1', ctx.game_port, timeout=1.0),
         'setup': read_setup_status(),
