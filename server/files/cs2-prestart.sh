@@ -14,7 +14,8 @@ GAMEINFO="$CS2_DIR/game/csgo/gameinfo.gi"
 
 if [[ "${CS2_SKIP_UPDATE:-0}" != 1 ]]; then
   echo "[cs2-prestart] Verificando atualização do CS2 (SteamCMD)..."
-  if ! "$STEAMCMD" +force_install_dir "$CS2_DIR" +login anonymous +app_update 730 +quit; then
+  # timeout: o start do serviço tem 30 min (TimeoutStartSec); SteamCMD travado não pode segurar o servidor.
+  if ! timeout 25m "$STEAMCMD" +force_install_dir "$CS2_DIR" +login anonymous +app_update 730 +quit; then
     echo "[cs2-prestart] AVISO: falha ao atualizar o CS2; seguindo com a versão instalada."
   fi
 

@@ -39,7 +39,7 @@ sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
 
 from cs2common import RconAuthError, load_env, query_info, rcon_command  # noqa: E402
 
-AGENT_VERSION = '2'
+AGENT_VERSION = '3'
 SERVICE = 'cs2.service'
 SETUP_STATUS_FILE = '/var/lib/cs2-setup/status.json'  # gravado pelo setup.sh (write_status)
 SETUP_LOG_FILE = '/var/log/cs2-setup.log'
@@ -53,10 +53,13 @@ HISTORY_SIZE = 120  # 10 min com uma amostra a cada 5 s
 LOG_LIMIT = 500
 CVARS_TTL = 600
 MAX_CVARS = 6000
+MAX_CONNECTIONS = 32  # a porta fica aberta à internet: conexões além disso são recusadas na hora
+REDACTED = '••••••'
 
 ANSI_RE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
 CURSOR_RE = re.compile(r'^[A-Za-z0-9=;_\-]{1,512}$')
 NONCE_RE = re.compile(r'^[A-Za-z0-9_\-]{16,64}$')
+TIMESTAMP_RE = re.compile(r'^[0-9]{1,12}$')  # str.isdigit() aceitaria dígitos não ASCII, que o int() recusa
 SIGNATURE_RE = re.compile(r'^[0-9a-f]{64}$')
 # SteamCMD: "Update state (0x61) downloading, progress: 12.34 (7654321 / 62000000000)".
 STEAM_PROGRESS_RE = re.compile(r'Update state \(0x[0-9a-fA-F]+\) ([a-z][a-z ]*?), progress: ([0-9.]+) \((\d+) / (\d+)\)')
@@ -173,7 +176,7 @@ class Authenticator:
         nonce = headers.get('X-CSM-Nonce', '')
         signature = headers.get('X-CSM-Signature', '')
 
-        if not timestamp.isdigit() or not NONCE_RE.match(nonce) or not SIGNATURE_RE.match(signature):
+        if not TIMESTAMP_RE.match(timestamp) or not NONCE_RE.match(nonce) or not SIGNATURE_RE.match(signature):
             return False
 
         now = time.time()
@@ -293,25 +296,30 @@ class Context:
         self.rcon_password = env.get('CS2_RCON_PASSWORD', '')
         self.metrics = Metrics()
         # Valores que nunca saem pelo painel, mesmo que apareçam no console (ex.: linha de comando do CS2).
-        secret_keys = ('CS2_GSLT', 'CS2_RCON_PASSWORD', 'CS2_AGENT_SECRET', 'CS2_STEAM_API_KEY')
-        self.secrets = [value for value in (env.get(key, '') for key in secret_keys) if len(value) >= 6]
+        secret_keys = ('CS2_GSLT', 'CS2_RCON_PASSWORD', 'CS2_AGENT_SECRET', 'CS2_STEAM_API_KEY', 'CS2_SERVER_PASSWORD')
+        # Mínimo de 4 caracteres: mascarar um valor mais curto esconderia pedaços de linhas comuns do console.
+        self.secrets = [value for value in (env.get(key, '') for key in secret_keys) if len(value) >= 4]
         self._cvars = []
         self._cvars_at = 0.0
         self._cvars_lock = threading.Lock()
 
     def redact(self, line):
         for secret in self.secrets:
-            line = line.replace(secret, '••••••')
+            line = line.replace(secret, REDACTED)
         return line
 
-    def rcon(self, command, quiet_timeout=1.5):
-        return rcon_command(self.game_port, self.rcon_password, command, quiet_timeout=quiet_timeout)
+    def rcon(self, command, **timeouts):
+        return rcon_command(self.game_port, self.rcon_password, command, **timeouts)
 
     def cvars(self):
         with self._cvars_lock:
             if self._cvars and time.time() - self._cvars_at < CVARS_TTL:
                 return self._cvars
-            items = parse_cvarlist(self.rcon('cvarlist', quiet_timeout=2.5))
+            items = parse_cvarlist(self.rcon('cvarlist', first_timeout=5.0, quiet_timeout=1.0))
+            for item in items:
+                # O valor aparece no autocomplete do painel: senhas nunca saem, nem as trocadas pelo console.
+                if item['value'] is not None:
+                    item['value'] = REDACTED if 'password' in item['name'].lower() else self.redact(item['value'])
             if items:
                 self._cvars, self._cvars_at = items, time.time()
             return items
@@ -385,10 +393,14 @@ def handle_logs(ctx, query, _data):
         return 400, {'error': 'cursor inválido'}
 
     command = ['journalctl', '-u', SERVICE, '-o', 'cat', '--no-pager', '--show-cursor', '-n', str(LOG_LIMIT)]
-    if after:
-        command.append(f'--after-cursor={after}')
 
-    result = subprocess.run(command, capture_output=True, text=True, errors='replace', timeout=10, check=False)
+    def run(extra):
+        return subprocess.run(command + extra, capture_output=True, text=True, errors='replace', timeout=10, check=False)
+
+    result = run([f'--after-cursor={after}'] if after else [])
+    if after and result.returncode != 0:
+        # Cursor que o journal não reconhece mais (rotação): recomeça do fim em vez de travar o console.
+        result, after = run([]), ''
     lines = result.stdout.splitlines()
     cursor = after
     if lines and lines[-1].startswith('-- cursor: '):
@@ -509,10 +521,36 @@ class AgentHandler(BaseHTTPRequestHandler):
 
         try:
             status, payload = handler(self.server.context, query, data)
-        except Exception as error:  # noqa: BLE001 (responder 500 em vez de derrubar a conexão)
-            traceback.print_exc()
-            status, payload = 500, {'error': str(error)}
+        except Exception:  # noqa: BLE001 (responder 500 em vez de derrubar a conexão)
+            traceback.print_exc()  # o detalhe fica só no journal do agente
+            status, payload = 500, {'error': 'erro interno do agente (veja: journalctl -u cs2-agent)'}
         return self._send_json(status, payload)
+
+
+class AgentServer(ThreadingHTTPServer):
+    """Limita as conexões simultâneas: cada uma ocupa uma thread por até 15 s mesmo sem assinatura válida."""
+
+    daemon_threads = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+
+    def process_request(self, request, client_address):
+        if not self._slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self._slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._slots.release()
 
 
 def main():
@@ -527,7 +565,7 @@ def main():
     context.metrics.sample()
     threading.Thread(target=context.metrics.run, daemon=True).start()
 
-    server = ThreadingHTTPServer(('0.0.0.0', port), AgentHandler)
+    server = AgentServer(('0.0.0.0', port), AgentHandler)
     server.context = context
     server.authenticator = Authenticator(secret)
     log(f'ouvindo em 0.0.0.0:{port} (versão {AGENT_VERSION})')

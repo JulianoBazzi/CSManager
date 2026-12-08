@@ -1,7 +1,7 @@
 'use client';
 
 import { Box, Button, Flex, Heading, Icon, Spinner, Text } from '@chakra-ui/react';
-import { type ElementType, useRef, useState } from 'react';
+import { type ElementType, useEffect, useRef, useState } from 'react';
 import { RiFlashlightFill, RiPlayFill, RiRestartLine, RiServerLine, RiStopFill } from 'react-icons/ri';
 
 import { Alert, type AlertHandle } from '~/components/Alert';
@@ -54,6 +54,8 @@ const ACTIONS: Record<ServerServiceAction, IActionConfig> = {
 };
 
 const ACTION_ORDER: ServerServiceAction[] = ['start', 'restart', 'stop', 'kill'];
+// O systemctl responde na hora (--no-block): os botões só voltam quando o estado muda, ou depois disto.
+const ACTION_LOCK_MS = 15_000;
 
 interface IServerHeaderProps {
   host: string;
@@ -69,6 +71,18 @@ export function ServerHeader({ host, status, state, isFetching, onEditAddress }:
   const cancelRef = useRef<HTMLButtonElement>(null);
   const [pendingAction, setPendingAction] = useState<ServerServiceAction | null>(null);
   const [runningAction, setRunningAction] = useState<ServerServiceAction | null>(null);
+  // Estado em que o servidor estava quando a última ação foi aceita: enquanto não mudar, nada de clicar de novo.
+  const [lockedState, setLockedState] = useState<ServerPanelState | null>(null);
+  const locked = lockedState === state;
+
+  useEffect(() => {
+    if (!lockedState) {
+      return;
+    }
+
+    const timer = setTimeout(() => setLockedState(null), ACTION_LOCK_MS);
+    return () => clearTimeout(timer);
+  }, [lockedState]);
 
   const stateInfo = SERVER_PANEL_STATES[state];
   const game = status?.game;
@@ -80,6 +94,7 @@ export function ServerHeader({ host, status, state, isFetching, onEditAddress }:
 
     try {
       await runServerServiceAction(host, action);
+      setLockedState(state);
       successFeedbackToast('Servidor', ACTIONS[action].success);
       await queryClient.invalidateQueries({ queryKey: [QUERY_SERVER_STATUS, host] });
     } catch (error) {
@@ -112,7 +127,6 @@ export function ServerHeader({ host, status, state, isFetching, onEditAddress }:
         cancelRef={cancelRef}
         title={pendingAction ? `${ACTIONS[pendingAction].label} o servidor?` : ''}
         message={pendingAction ? (ACTIONS[pendingAction].confirm ?? '') : ''}
-        onClose={() => setPendingAction(null)}
       >
         <Button ref={cancelRef} variant="ghost" onClick={() => alertRef.current?.onCloseAlert()}>
           Cancelar
@@ -171,7 +185,7 @@ export function ServerHeader({ host, status, state, isFetching, onEditAddress }:
                   size="sm"
                   variant="subtle"
                   colorPalette={config.colorPalette}
-                  disabled={!stateInfo.actions.includes(action) || !!runningAction}
+                  disabled={!stateInfo.actions.includes(action) || !!runningAction || locked}
                   loading={runningAction === action}
                   onClick={() => request(action)}
                 >

@@ -8,6 +8,7 @@ using CSManagerPlugin.Models;
 using System.Net.Http;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Timer = CounterStrikeSharp.API.Modules.Timers.Timer;
 
 namespace CSManagerPlugin;
@@ -15,12 +16,11 @@ namespace CSManagerPlugin;
 public class CSManagerPlugin : BasePlugin
 {
     public override string ModuleName => "CSManager Plugin";
-    public override string ModuleVersion => "1.0.7";
+    public override string ModuleVersion => "1.0.8";
     public override string ModuleAuthor => "Bazzi Solutions";
     public override string ModuleDescription => "Exibe dados do CSManager no servidor";
 
-    private Sweepstake? _currentData;
-    private readonly HttpClient _httpClient = new();
+    private readonly HttpClient _httpClient = new() { Timeout = TimeSpan.FromSeconds(10) };
 
     private readonly HashSet<ulong> _authorizedSteamIds = new()
     {
@@ -28,6 +28,9 @@ public class CSManagerPlugin : BasePlugin
     };
 
     private const int MaxBotsPerCommand = 10;
+
+    // O nome do mapa vai para Server.ExecuteCommand: só aceita letras, números e _, porque ";" e quebra de linha encadeiam comandos.
+    private static readonly Regex MapNameRegex = new(@"^[A-Za-z0-9_]+\z", RegexOptions.Compiled);
 
     // Valores de bot_difficulty aceitos pelo CS2 (0 = easy ... 3 = expert).
     private static readonly Dictionary<string, int> BotDifficulties = new(StringComparer.OrdinalIgnoreCase)
@@ -76,7 +79,7 @@ public class CSManagerPlugin : BasePlugin
 
         if (command.ArgCount < 2)
         {
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Uso: csm_score [sweepstake_id]");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Uso: csm_score [sweepstake_id]");
             return;
         }
 
@@ -84,7 +87,7 @@ public class CSManagerPlugin : BasePlugin
 
         if (string.IsNullOrWhiteSpace(sweepstakeId))
         {
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} ID do sweepstake inválido!");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} ID do sweepstake inválido!");
             return;
         }
 
@@ -92,17 +95,25 @@ public class CSManagerPlugin : BasePlugin
 
         Task.Run(async () =>
         {
-            await FetchSweepstakeData(sweepstakeId);
+            // O resultado vai como variável local para o closure: chamadas sobrepostas não se misturam.
+            var data = await FetchSweepstakeData(sweepstakeId);
 
             Server.NextFrame(() =>
             {
-                if (_currentData != null)
+                try
                 {
-                    DisplayDataInChat();
+                    if (data != null)
+                    {
+                        DisplayDataInChat(data);
+                    }
+                    else
+                    {
+                        Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Erro ao buscar dados.");
+                    }
                 }
-                else
+                catch (Exception ex)
                 {
-                    Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Erro ao buscar dados.");
+                    Console.WriteLine($"[CSManager Plugin] Erro ao exibir os dados do sweepstake {sweepstakeId}: {ex.Message}");
                 }
             });
         });
@@ -169,7 +180,7 @@ public class CSManagerPlugin : BasePlugin
         if (command.ArgCount < 2)
         {
             Console.WriteLine($"[CSManager Plugin] csm_map: ArgCount={command.ArgCount}, esperava >= 2");
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Uso: csm_map [map_name]");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Uso: csm_map [map_name]");
             return;
         }
 
@@ -177,7 +188,7 @@ public class CSManagerPlugin : BasePlugin
 
         if (string.IsNullOrWhiteSpace(mapName))
         {
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Nome do mapa inválido!");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Nome do mapa inválido!");
             return;
         }
 
@@ -190,6 +201,13 @@ public class CSManagerPlugin : BasePlugin
         }
         else
         {
+            if (!MapNameRegex.IsMatch(mapName))
+            {
+                Console.WriteLine("[CSManager Plugin] csm_map: nome de mapa rejeitado (caracteres inválidos).");
+                command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Nome do mapa inválido! Use só letras, números e _ (ex.: de_dust2) ou o ID da Workshop.");
+                return;
+            }
+
             Console.WriteLine($"[CSManager Plugin] Executando: map {mapName}");
             Server.ExecuteCommand($"map {mapName}");
         }
@@ -215,7 +233,7 @@ public class CSManagerPlugin : BasePlugin
 
         if (side == null)
         {
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} {usage}");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} {usage}");
             return;
         }
 
@@ -223,7 +241,7 @@ public class CSManagerPlugin : BasePlugin
 
         if (command.ArgCount > 2 && (!int.TryParse(command.GetArg(2), out quantity) || quantity < 1 || quantity > MaxBotsPerCommand))
         {
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} A quantidade deve ser de 1 a {MaxBotsPerCommand}. {usage}");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} A quantidade deve ser de 1 a {MaxBotsPerCommand}. {usage}");
             return;
         }
 
@@ -231,7 +249,7 @@ public class CSManagerPlugin : BasePlugin
 
         if (!BotDifficulties.TryGetValue(difficulty, out var difficultyLevel))
         {
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Dificuldade inválida! {usage}");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Dificuldade inválida! {usage}");
             return;
         }
 
@@ -276,7 +294,7 @@ public class CSManagerPlugin : BasePlugin
 
         if (side == null)
         {
-            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Uso: csm_bot_kick [ct|tr] (sem argumento remove todos)");
+            command.ReplyToCommand($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Uso: csm_bot_kick [ct|tr] (sem argumento remove todos)");
             return;
         }
 
@@ -300,37 +318,34 @@ public class CSManagerPlugin : BasePlugin
 
 
 
-    private async Task FetchSweepstakeData(string sweepstakeId)
+    private async Task<Sweepstake?> FetchSweepstakeData(string sweepstakeId)
     {
         try
         {
-            var url = $"https://csmanager.vercel.app/api/sweepstakes/{sweepstakeId}";
+            var url = $"https://csmanager.vercel.app/api/sweepstakes/{Uri.EscapeDataString(sweepstakeId)}";
             var response = await _httpClient.GetAsync(url);
 
-            if (response.IsSuccessStatusCode)
-            {
-                var json = await response.Content.ReadAsStringAsync();
-                _currentData = JsonSerializer.Deserialize<Sweepstake>(json);
-                Console.WriteLine($"[CSManager Plugin] Dados atualizados para o sweepstake: {sweepstakeId}");
-            }
-            else
+            if (!response.IsSuccessStatusCode)
             {
                 Console.WriteLine($"[CSManager Plugin] Erro HTTP: {response.StatusCode}");
-                _currentData = null;
+                return null;
             }
+
+            var json = await response.Content.ReadAsStringAsync();
+            var data = JsonSerializer.Deserialize<Sweepstake>(json);
+            Console.WriteLine($"[CSManager Plugin] Dados atualizados para o sweepstake: {sweepstakeId}");
+            return data;
         }
         catch (Exception ex)
         {
             Console.WriteLine($"[CSManager Plugin] Erro: {ex.Message}");
-            _currentData = null;
+            return null;
         }
     }
 
-    private void DisplayDataInChat()
+    private void DisplayDataInChat(Sweepstake data)
     {
-        if (_currentData == null) return;
-
-        var chatText = BuildChatMessages(_currentData);
+        var chatText = BuildChatMessages(data);
         var lines = chatText.Split('\n');
 
         foreach (var line in lines)
@@ -348,10 +363,23 @@ public class CSManagerPlugin : BasePlugin
         var (trTeam, ctTeam) = data.TeamStartFromTerrorist == "team_one" ? ("Time 1", "Time 2") : ("Time 2", "Time 1");
         sb.AppendLine($" {ChatColors.LightYellow}CS2 MIX {data.DepartureAt} {ChatColors.Default}| {ChatColors.Red}TR: {trTeam} {ChatColors.Default}| {ChatColors.Blue}CT: {ctTeam}");
 
+        // A API pode devolver maps nulo/vazio (o JSON sobrescreve o valor padrão do model).
+        if (data.Maps == null || data.Maps.Count == 0)
+        {
+            sb.AppendLine($" {ChatColors.Grey}Nenhum mapa cadastrado neste sorteio.");
+            return sb.ToString();
+        }
+
         for (int i = 0; i < data.Maps.Count; i++)
         {
             var map = data.Maps[i];
-            var mapName = $"{map.GetMapPrefix()}{map.Name.ToLower()}";
+
+            if (map == null)
+            {
+                continue;
+            }
+
+            var mapName = string.IsNullOrWhiteSpace(map.Name) ? $"Mapa {i + 1}" : $"{map.GetMapPrefix()}{map.Name.ToLower()}";
             var totalScore = map.TeamOneScore1 + map.TeamOneScore2 + map.TeamTwoScore1 + map.TeamTwoScore2;
 
             if (totalScore > 0)

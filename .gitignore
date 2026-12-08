@@ -46,3 +46,6 @@ next-env.d.ts
 
 # python
 __pycache__/
+
+# claude code (configuração local de cada máquina)
+.claude/settings.local.json

@@ -24,6 +24,42 @@ export async function getAuthUser(): Promise<User | null> {
   }
 }
 
+const PANEL_SESSION_TTL_MS = 30_000;
+const PANEL_SESSION_MAX = 100;
+const panelSessions = new Map<string, { user: User; expiresAt: number }>();
+
+/**
+ * Como getAuthUser, mas reaproveita por 30 s o usuário já validado. Só para a rota /api/server, que o
+ * painel consulta a cada 2 s: sem isso, cada consulta vira uma chamada ao Supabase.
+ */
+export async function getPanelAuthUser(): Promise<User | null> {
+  const token = (await cookies()).get('csm.token')?.value;
+
+  if (!token) {
+    return null;
+  }
+
+  const cached = panelSessions.get(token);
+
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.user;
+  }
+
+  panelSessions.delete(token);
+
+  const user = await getAuthUser();
+
+  if (user) {
+    if (panelSessions.size >= PANEL_SESSION_MAX) {
+      panelSessions.clear();
+    }
+
+    panelSessions.set(token, { user, expiresAt: Date.now() + PANEL_SESSION_TTL_MS });
+  }
+
+  return user;
+}
+
 export async function ensureAuthenticatedUser(): Promise<User> {
   const user = await getAuthUser();
 

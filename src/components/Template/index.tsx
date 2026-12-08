@@ -182,7 +182,7 @@ const MobileNav = ({ user, isServerAdmin, onNavigate }: INav & { onNavigate: () 
 export default function Template({ user, children }: ITemplateProps) {
   const router = useRouter();
   const { open, onToggle, onClose } = useDisclosure();
-  const { data: isServerAdmin } = useServerAccess(!!user);
+  const { data: isServerAdmin } = useServerAccess(user?.id);
 
   return (
     <Box>

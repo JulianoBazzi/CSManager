@@ -16,8 +16,16 @@ export CS2_AGENT_SECRET="COLE_O_SEGREDO_DO_PAINEL_AQUI"
 # export CS2_WORKSHOP_MAP=3070923343
 # export CS2_WORKSHOP_COLLECTION=3095446482
 # export CS2_MAXPLAYERS=14
+# export CS2_SERVER_PASSWORD="..."                         # senha para entrar no servidor (vazia = aberto)
 # export CS2_RCON_PASSWORD="..."                           # gerada automaticamente se vazia
 # export CS2_AGENT_PORT=27080                              # porta TCP do agente do painel
+# export CS2_REPO_REF=master                               # branch/tag do CSManager usada no servidor
 
-curl -fsSL https://raw.githubusercontent.com/JulianoBazzi/CSManager/master/server/setup.sh -o /root/cs2-setup.sh
+# Se o download falhar, a máquina desliga em 30 min para não ficar ligada (e cobrando) sem servidor.
+if ! curl -fsSL --retry 3 "https://raw.githubusercontent.com/JulianoBazzi/CSManager/${CS2_REPO_REF:-master}/server/setup.sh" \
+  -o /root/cs2-setup.sh; then
+  echo "[ERRO] Não consegui baixar o setup.sh; desligando em 30 min. Para cancelar: sudo shutdown -c" >&2
+  shutdown -h +30 || true
+  exit 1
+fi
 bash /root/cs2-setup.sh

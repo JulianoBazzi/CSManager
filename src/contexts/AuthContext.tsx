@@ -1,8 +1,8 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { destroyCookie, setCookie } from 'nookies';
-import { createContext, type ReactNode, useCallback, useContext, useMemo } from 'react';
+import { destroyCookie, parseCookies, setCookie } from 'nookies';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo } from 'react';
 
 import { useFeedback } from '~/contexts/FeedbackContext';
 import type IChangePassword from '~/models/IChangePassword';
@@ -23,9 +23,33 @@ type AuthContextData = {
 
 const AuthContext = createContext({} as AuthContextData);
 
+const TOKEN_COOKIE = 'csm.token';
+
+function saveTokenCookie(token: string) {
+  setCookie(undefined, TOKEN_COOKIE, token, {
+    maxAge: 60 * 60 * 24 * 7, // 7 days
+    path: '/',
+    // Lax: o cookie não acompanha POST vindo de outro site. Secure: só trafega por HTTPS (fora do localhost).
+    sameSite: 'lax',
+    secure: window.location.protocol === 'https:',
+  });
+}
+
 export function AuthProvider({ children }: IAuthProviderProps) {
   const { errorFeedbackToast, warningFeedbackToast, successFeedbackToast } = useFeedback();
   const router = useRouter();
+
+  // O Supabase renova o token de acesso sozinho no navegador; o cookie lido pelo servidor acompanha, para
+  // a sessão não cair no meio do uso (ex.: painel do servidor aberto por horas). Só com login ativo.
+  useEffect(() => {
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'TOKEN_REFRESHED' && session && parseCookies()[TOKEN_COOKIE]) {
+        saveTokenCookie(session.access_token);
+      }
+    });
+
+    return () => data.subscription.unsubscribe();
+  }, []);
 
   const signIn = useCallback(
     async ({ email, password }: ISignIn) => {
@@ -47,10 +71,7 @@ export function AuthProvider({ children }: IAuthProviderProps) {
         return;
       }
 
-      setCookie(undefined, 'csm.token', session.access_token, {
-        maxAge: 60 * 60 * 24 * 7, // 7 days
-        path: '/',
-      });
+      saveTokenCookie(session.access_token);
 
       successFeedbackToast('Login', 'Login efetuado com sucesso!');
       router.push('/');
@@ -59,7 +80,7 @@ export function AuthProvider({ children }: IAuthProviderProps) {
   );
 
   const logout = useCallback(async () => {
-    destroyCookie(undefined, 'csm.token', { path: '/' });
+    destroyCookie(undefined, TOKEN_COOKIE, { path: '/' });
     await supabase.auth.signOut();
 
     router.push('/login');

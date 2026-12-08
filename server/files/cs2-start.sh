@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # ExecStart do cs2.service (roda como steam). Lê as variáveis de /etc/cs2/cs2.env (via systemd),
-# gera o csm_runtime.cfg (nome do servidor e senha do RCON) e inicia o CS2.
+# gera o csm_runtime.cfg (nome do servidor, senha do RCON e senha de entrada) e inicia o CS2.
 set -euo pipefail
 
 CS2_DIR="${CS2_DIR:-/home/steam/cs2}"
@@ -10,13 +10,15 @@ CSGO_DIR="$CS2_DIR/game/csgo"
 # Nome com espaços vai por cfg em vez de argumento, para não depender do parse da linha de comando.
 # Executado no start (+exec) e a cada troca de mapa (server.cfg faz exec dele).
 (
-  umask 077 # tem a senha do RCON
+  umask 077 # tem as senhas do RCON e do servidor
   {
     echo "// Gerado pelo cs2-start a cada start. Não editar: mudar em /etc/cs2/cs2.env."
     printf 'hostname "%s"\n' "${CS2_HOSTNAME:-CS2 CSManager}"
     if [[ -n "${CS2_RCON_PASSWORD:-}" ]]; then
       printf 'rcon_password "%s"\n' "$CS2_RCON_PASSWORD"
     fi
+    # Sempre gravada: vazia = servidor aberto (e limpa uma senha definida antes pelo console).
+    printf 'sv_password "%s"\n' "${CS2_SERVER_PASSWORD:-}"
   } >"$CSGO_DIR/cfg/csm_runtime.cfg"
 )
 

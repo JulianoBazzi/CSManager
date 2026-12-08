@@ -14,6 +14,7 @@ A2S_INFO = b'\xff\xff\xff\xffTSource Engine Query\x00'
 SERVERDATA_AUTH = 3
 SERVERDATA_AUTH_RESPONSE = 2
 SERVERDATA_EXECCOMMAND = 2
+RCON_MAX_PACKET = 8 * 1024  # o protocolo limita o pacote a ~4 KiB; acima disso a resposta não é RCON
 
 
 def load_env():
@@ -95,13 +96,19 @@ def _recv_exact(sock, size):
 
 def _recv_packet(sock):
     (size,) = struct.unpack('<i', _recv_exact(sock, 4))
+    if not 10 <= size <= RCON_MAX_PACKET:
+        raise ConnectionError(f'pacote RCON com tamanho inválido ({size})')
     data = _recv_exact(sock, size)
     request_id, packet_type = struct.unpack('<ii', data[:8])
     return request_id, packet_type, data[8:-2].decode('utf-8', 'replace')
 
 
-def rcon_command(port, password, command, host='127.0.0.1', quiet_timeout=1.5):
-    """Executa um comando via RCON e devolve a saída. Lança RconAuthError (senha) ou OSError (conexão)."""
+def rcon_command(port, password, command, host='127.0.0.1', first_timeout=1.5, quiet_timeout=0.3):
+    """Executa um comando via RCON e devolve a saída. Lança RconAuthError (senha) ou OSError (conexão).
+
+    Espera até first_timeout pelo primeiro pacote da resposta e, depois dele, só quiet_timeout de silêncio:
+    um comando comum responde em ~0,3 s em vez de sempre gastar a espera inteira.
+    """
     with socket.create_connection((host, port), timeout=5) as sock:
         _send_packet(sock, 1, SERVERDATA_AUTH, password)
         while True:
@@ -115,11 +122,12 @@ def rcon_command(port, password, command, host='127.0.0.1', quiet_timeout=1.5):
 
         # A resposta pode vir em vários pacotes: lê até o servidor ficar em silêncio.
         output = []
-        sock.settimeout(quiet_timeout)
+        sock.settimeout(first_timeout)
         try:
             while True:
                 _, _, body = _recv_packet(sock)
                 output.append(body)
+                sock.settimeout(quiet_timeout)
         except (socket.timeout, ConnectionError):
             pass
 

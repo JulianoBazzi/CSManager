@@ -6,6 +6,7 @@ import type IServerLogs from '~/models/Server/IServerLogs';
 import type IServerSetupLog from '~/models/Server/IServerSetupLog';
 import type IServerStatus from '~/models/Server/IServerStatus';
 import type { ServerServiceAction } from '~/models/Server/IServerStatus';
+import { SERVER_PANEL_HEADER } from '~/utils/cs2Server';
 
 // Painel do servidor CS2: tudo passa pela rota /api/server/[action], que assina e repassa ao agente.
 export const QUERY_SERVER_ACCESS = 'server-access';
@@ -14,15 +15,31 @@ export const QUERY_SERVER_CVARS = 'server-cvars';
 export const QUERY_SERVER_SETUP = 'server-setup';
 
 const STATUS_REFRESH_MS = 5_000;
+const STATUS_ERROR_REFRESH_MS = 15_000;
 const SETUP_REFRESH_MS = 2_000;
 const CVARS_STALE_MS = 10 * 60_000;
 
-const serverApi = axios.create({ baseURL: '/api/server' });
+const serverApi = axios.create({ baseURL: '/api/server', headers: { [SERVER_PANEL_HEADER]: '1' } });
+
+/** Erro da rota /api/server com a mensagem que ela (ou o agente) devolveu e o status HTTP. */
+export class ServerApiError extends Error {
+  constructor(
+    message: string,
+    public readonly status?: number
+  ) {
+    super(message);
+  }
+}
+
+/** 401/403 da rota: sessão expirada ou usuário sem acesso (não adianta tentar de novo). */
+export function isServerAuthError(error: unknown): boolean {
+  return error instanceof ServerApiError && (error.status === 401 || error.status === 403);
+}
 
 // Troca o "Request failed with status code 502" do axios pela mensagem que a rota/agente devolveu.
 serverApi.interceptors.response.use(undefined, error => {
-  if (isAxiosError<{ error?: string }>(error) && error.response?.data?.error) {
-    return Promise.reject(new Error(error.response.data.error));
+  if (isAxiosError<{ error?: string }>(error) && error.response) {
+    return Promise.reject(new ServerApiError(error.response.data?.error ?? error.message, error.response.status));
   }
   return Promise.reject(error);
 });
@@ -61,12 +78,12 @@ export async function runServerServiceAction(host: string, action: ServerService
   await serverApi.post('/service', { host, action });
 }
 
-/** Se o usuário logado pode ver o painel (lista de e-mails fica só no servidor). */
-export function useServerAccess(enabled: boolean) {
+/** Se o usuário logado pode ver o painel (lista de e-mails fica só no servidor). A resposta vale por usuário. */
+export function useServerAccess(userId?: string) {
   return useQuery({
-    queryKey: [QUERY_SERVER_ACCESS],
+    queryKey: [QUERY_SERVER_ACCESS, userId],
     queryFn: getServerAccess,
-    enabled,
+    enabled: !!userId,
     staleTime: Number.POSITIVE_INFINITY,
     retry: false,
   });
@@ -77,18 +94,25 @@ export function useServerStatus(host?: string) {
     queryKey: [QUERY_SERVER_STATUS, host],
     queryFn: () => getServerStatus(host as string),
     enabled: !!host,
-    refetchInterval: STATUS_REFRESH_MS,
-    retry: false,
+    // Uma falha isolada (rede, função fria) não derruba o painel; sessão expirada não adianta repetir.
+    retry: (failureCount, error) => failureCount < 1 && !isServerAuthError(error),
+    retryDelay: 1_000,
+    refetchInterval: query => {
+      if (isServerAuthError(query.state.error)) {
+        return false;
+      }
+      return query.state.status === 'error' ? STATUS_ERROR_REFRESH_MS : STATUS_REFRESH_MS;
+    },
   });
 }
 
-/** Progresso e log do setup.sh; só busca enquanto o painel mostra a instalação. */
-export function useServerSetup(host: string | undefined, enabled: boolean) {
+/** Progresso e log do setup.sh; `polling` desliga as consultas quando o log não muda mais (setup falhou). */
+export function useServerSetup(host: string | undefined, polling: boolean) {
   return useQuery({
     queryKey: [QUERY_SERVER_SETUP, host],
     queryFn: () => getServerSetup(host as string),
-    enabled: !!host && enabled,
-    refetchInterval: SETUP_REFRESH_MS,
+    enabled: !!host,
+    refetchInterval: polling ? SETUP_REFRESH_MS : false,
     retry: false,
   });
 }

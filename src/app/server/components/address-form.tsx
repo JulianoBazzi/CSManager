@@ -37,11 +37,12 @@ export function ServerAddressForm({ defaultValue = '', onSubmit, onCancel }: ISe
         <form onSubmit={handleSubmit}>
           <Flex direction="column" gap="3">
             <Text color="gray.300">
-              Cole o endereço da máquina desta semana. Ele aparece no fim do setup, na linha{' '}
-              <Text as="span" fontFamily="mono" color="gray.100">
-                connect &lt;ip&gt;:27015
+              Cole o endereço da máquina desta semana: o{' '}
+              <Text as="span" color="gray.100">
+                Public IPv4 address
               </Text>{' '}
-              (EC2 › Get system log).
+              que aparece em EC2 › Instances logo depois de criar a instância. O painel começa a responder 2 a 3 minutos
+              depois e mostra a instalação.
             </Text>
             <Flex gap="2" direction={{ base: 'column', sm: 'row' }}>
               <Input

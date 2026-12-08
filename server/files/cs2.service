@@ -9,6 +9,10 @@ User=steam
 Group=steam
 WorkingDirectory=/home/steam/cs2
 EnvironmentFile=/etc/cs2/cs2.env
+# O jogo roda plugins e mapas de terceiros: não recebe o segredo do painel nem alcança o IMDS da EC2
+# (que devolve o User Data, onde o segredo e o token estão em texto puro).
+UnsetEnvironment=CS2_AGENT_SECRET
+IPAddressDeny=169.254.169.254
 # A cada start (inclusive no boot) atualiza CS2, Metamod e CounterStrikeSharp e reaplica o Metamod.
 ExecStartPre=/usr/local/bin/cs2-prestart
 ExecStart=/usr/local/bin/cs2-start

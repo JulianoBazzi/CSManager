@@ -10,9 +10,12 @@ import {
   estimateDownloadSeconds,
   filterServerCommands,
   formatServerAddress,
+  getCommandRisk,
   getServerPanelState,
   getSetupProgress,
   isAllowedAgentHost,
+  isPasswordCommand,
+  isPublicIpv4,
   mergeServerCommands,
   parseServerAddress,
   SERVER_PANEL_STATES,
@@ -27,6 +30,11 @@ describe('parseServerAddress', () => {
       host: 'ec2-1-2-3-4.sa-east-1.compute.amazonaws.com',
       port: 27015,
     });
+  });
+
+  it('ignora o que vem depois do ponto e vírgula (senha do servidor)', () => {
+    expect(parseServerAddress('connect 18.231.10.5:27015; password abc')).toEqual({ host: '18.231.10.5', port: 27015 });
+    expect(parseServerAddress('18.231.10.5;')).toEqual({ host: '18.231.10.5', port: 27015 });
   });
 
   it('recusa endereços inválidos ou locais', () => {
@@ -52,6 +60,75 @@ describe('isAllowedAgentHost', () => {
     expect(isAllowedAgentHost('1.2.3.4@evil.com')).toBe(false);
     expect(isAllowedAgentHost('')).toBe(false);
     expect(isAllowedAgentHost(null)).toBe(false);
+  });
+
+  it('recusa formas numéricas que o parser de URL transformaria em IP interno', () => {
+    for (const host of ['2130706433', '0x7f000001', '0x7f.0.0.1', '0177.0.0.1', '0', '127.1', '1.2.3', '256.1.1.1']) {
+      expect(isAllowedAgentHost(host), host).toBe(false);
+    }
+  });
+
+  it('recusa faixas privadas e nomes locais, mas aceita nome DNS público', () => {
+    for (const host of [
+      '10.0.0.5',
+      '172.16.0.1',
+      '172.31.255.1',
+      '192.168.1.10',
+      '100.64.0.1',
+      '0.0.0.0',
+      '224.0.0.1',
+    ]) {
+      expect(isAllowedAgentHost(host), host).toBe(false);
+    }
+
+    expect(isAllowedAgentHost('localhost')).toBe(false);
+    expect(isAllowedAgentHost('db.internal')).toBe(false);
+    expect(isAllowedAgentHost('172.32.0.1')).toBe(true);
+    expect(isAllowedAgentHost('ec2-1-2-3-4.sa-east-1.compute.amazonaws.com')).toBe(true);
+  });
+});
+
+describe('isPublicIpv4', () => {
+  it('só aceita IPv4 pontuado e público', () => {
+    expect(isPublicIpv4('18.231.10.5')).toBe(true);
+    expect(isPublicIpv4('169.254.169.254')).toBe(false);
+    expect(isPublicIpv4('127.0.0.1')).toBe(false);
+    expect(isPublicIpv4('198.18.0.1')).toBe(false);
+    expect(isPublicIpv4('192.0.2.1')).toBe(false);
+    expect(isPublicIpv4('01.2.3.4')).toBe(false);
+    expect(isPublicIpv4('::1')).toBe(false);
+    expect(isPublicIpv4('example.com')).toBe(false);
+  });
+});
+
+describe('getCommandRisk', () => {
+  it('avisa em comandos que derrubam o servidor, quebram o painel ou encerram a partida', () => {
+    expect(getCommandRisk('quit')).toMatch(/Encerra o processo/);
+    expect(getCommandRisk('say oi; QUIT')).toMatch(/Encerra o processo/);
+    expect(getCommandRisk('rcon_password nova')).toMatch(/RCON/);
+    expect(getCommandRisk('csm_map de_mirage')).toMatch(/mapa/);
+    expect(getCommandRisk('host_workshop_map 3070923343')).toMatch(/mapa/);
+    expect(getCommandRisk('csm_start_mix')).toMatch(/Reinicia a partida/);
+    expect(getCommandRisk('exec mix.cfg')).toMatch(/Reinicia a partida/);
+    expect(getCommandRisk('mp_restartgame 1')).toMatch(/Reinicia a partida/);
+  });
+
+  it('não incomoda em comandos inofensivos', () => {
+    expect(getCommandRisk('status')).toBeNull();
+    expect(getCommandRisk('csm_bot ct 2')).toBeNull();
+    expect(getCommandRisk('rcon_password')).toBeNull();
+    expect(getCommandRisk('exec server.cfg')).toBeNull();
+    expect(getCommandRisk('say vamos de quit hoje')).toBeNull();
+    expect(getCommandRisk('')).toBeNull();
+  });
+});
+
+describe('isPasswordCommand', () => {
+  it('detecta comandos que definem senha', () => {
+    expect(isPasswordCommand('sv_password abc')).toBe(true);
+    expect(isPasswordCommand('say oi; rcon_password x')).toBe(true);
+    expect(isPasswordCommand('sv_password')).toBe(false);
+    expect(isPasswordCommand('status')).toBe(false);
   });
 });
 
@@ -153,6 +230,8 @@ describe('getServerPanelState', () => {
 
   it('sem resposta do agente fica sem conexão e sem ações', () => {
     expect(getServerPanelState(undefined)).toBe('offline');
+    // Resposta 200 que não veio do agente (IP reaproveitado por outra máquina).
+    expect(getServerPanelState({ error: 'x' } as unknown as IServerStatus)).toBe('offline');
     expect(getServerPanelState(status('active'), true)).toBe('offline');
     expect(SERVER_PANEL_STATES.offline.actions).toEqual([]);
   });

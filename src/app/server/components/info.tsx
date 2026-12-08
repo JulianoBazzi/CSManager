@@ -40,7 +40,8 @@ function InfoRow({ label, value, detail }: { label: string; value: string; detai
 export function ServerInfo({ address, status }: IServerInfoProps) {
   const { successFeedbackToast, errorFeedbackToast } = useFeedback();
   const system = status?.system;
-  const endpoint = formatServerAddress(address);
+  // A porta do jogo informada pelo agente vale mais que a digitada (quem cola só o IP cai no padrão 27015).
+  const endpoint = formatServerAddress({ host: address.host, port: status?.game_port ?? address.port });
   const connect = `connect ${endpoint}`;
 
   async function copy(text: string) {
@@ -69,9 +70,12 @@ export function ServerInfo({ address, status }: IServerInfoProps) {
           </IconButton>
         </Flex>
         <Box
+          as="button"
           mt="2"
           px="3"
           py="2"
+          w="100%"
+          textAlign="left"
           bg="whiteAlpha.50"
           borderRadius="md"
           cursor="pointer"

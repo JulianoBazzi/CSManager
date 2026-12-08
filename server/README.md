@@ -4,7 +4,7 @@ O `setup.sh` transforma uma EC2 Ubuntu ou Debian recém-criada num servidor de C
 
 - CS2 via SteamCMD;
 - Metamod:Source 2.x e CounterStrikeSharp, sempre a última versão;
-- o plugin CSManager, compilado do `master` deste repositório;
+- o plugin CSManager, compilado do `master` deste repositório (ou da branch em `CS2_REPO_REF`);
 - os CFGs de [`cfg/`](cfg/): `server.cfg`, `mix.cfg`, `x1.cfg` e `x2.cfg`;
 - um serviço systemd que **desliga a máquina depois de 60 minutos sem jogadores**;
 - o agente do painel (`cs2-agent`), que deixa acompanhar a instalação e controlar o servidor pela página `/server` do CSManager.
@@ -17,12 +17,14 @@ A máquina sobe pronta em cerca de 10 a 20 minutos. O que mais demora é baixar 
 
 Gere o token em <https://steamcommunity.com/dev/managegameservers>, com o App ID **730**. Ele fica **só** na AWS, nunca neste repositório, que é público.
 
+Na AWS, o token e o segredo do painel ficam em texto puro no User Data do Launch Template. Quem tem acesso de leitura ao EC2 da conta consegue ver os dois; se mais alguém usa a conta, considere isso.
+
 ### 2. Segredo do painel e Vercel
 
 1. Gere o segredo uma vez com `openssl rand -hex 32`. Ele fica na AWS (passo 3) e na Vercel, nunca no repositório.
 2. Na Vercel › Settings › Environment Variables, crie:
    - `CS2_AGENT_SECRET`: o segredo;
-   - `CS2_PANEL_ADMIN_EMAILS`: os e-mails de login que podem usar o painel, separados por vírgula;
+   - `CS2_PANEL_ADMIN_EMAILS`: os e-mails de login que podem usar o painel, separados por vírgula. Liste só e-mails que **já têm conta** no CSManager: se o cadastro estiver aberto no Supabase, quem registrar um e-mail da lista ganha o acesso;
    - `CS2_AGENT_PORT`: só se mudar a porta do agente (padrão `27080`).
 3. Faça um redeploy. O item **Servidor** aparece no menu só para esses e-mails.
 
@@ -34,25 +36,28 @@ O arquivo [`aws-cloudformation.yaml`](aws-cloudformation.yaml) cria o Security G
 2. Escolha **Upload a template file** e envie o `server/aws-cloudformation.yaml`.
 3. **Stack name:** `cs2-server`. Esse também vai ser o nome do Launch Template.
 4. Preencha os parâmetros:
-   - **Token do servidor (GSLT)** e **Segredo do painel**: os dos passos 1 e 2. Ficam ocultos no console.
+   - **Token do servidor (GSLT)** e **Segredo do painel**: os dos passos 1 e 2. Ficam ocultos na tela do CloudFormation.
+   - **Senha para entrar no servidor:** opcional. Vazia, o servidor fica aberto para quem tiver o IP.
    - **VPC:** a VPC padrão da conta. **Subnet:** qualquer uma dessa VPC.
    - **IP para SSH** e **Key pair** são opcionais. Deixe vazios se não for entrar na máquina.
-   - O resto já vem preenchido: `c8i.large`, 60 min de ociosidade, branch `master` e o Ubuntu 24.04 mais recente.
+   - O resto já vem preenchido: `c8i.large`, 60 min de ociosidade e branch `master`.
 5. Clique em Next, Next e **Submit**. Em cerca de 1 minuto a stack fica `CREATE_COMPLETE`.
 
 O que o template configura:
 
 | Item | Valor |
 |---|---|
-| AMI | Ubuntu 24.04 LTS x86 (parâmetro público da Canonical) |
-| Disco | 80 GB gp3, excluído junto com a máquina |
+| AMI | Ubuntu 24.04 LTS x86 mais recente, buscado a cada launch (parâmetro público da Canonical) |
+| Disco | 80 GB gp3 criptografado, excluído junto com a máquina |
 | Shutdown behavior | `Terminate`: o auto-desligar exclui a máquina e o disco |
 | Security Group | UDP 27015 (jogo), TCP 27080 (painel) e, se informado, TCP 22 do seu IP |
-| User Data | exporta o token e o segredo e roda o `setup.sh` do GitHub |
+| User Data | exporta o token e o segredo e roda o `setup.sh` do GitHub. Se o download falhar, a máquina desliga em 30 min |
+
+As portas do Security Group são fixas: se mudar `CS2_PORT` ou `CS2_AGENT_PORT`, ajuste o Security Group à mão.
 
 A porta 27080 fica aberta para qualquer origem porque a Vercel não tem IP fixo. O agente só aceita requisições assinadas com o `CS2_AGENT_SECRET` e recusa as repetidas ou com mais de 60 segundos. O RCON é usado só de dentro da máquina, então a porta TCP 27015 fica fechada.
 
-Para trocar o token, o segredo ou a ociosidade: **CloudFormation › cs2-server › Update › Use existing template** e mude os parâmetros. Isso cria uma versão nova do Launch Template; ao lançar, confira se a versão escolhida é a mais nova.
+Para trocar o token, o segredo, a senha ou a ociosidade: **CloudFormation › cs2-server › Update › Use existing template** e mude os parâmetros. Isso cria uma versão nova do Launch Template; ao lançar, confira se a versão escolhida é a mais nova.
 
 <details>
 <summary>Sem CloudFormation (manual)</summary>
@@ -72,7 +77,7 @@ Crie um Security Group com as portas da tabela acima e um Launch Template com:
 1. **EC2 › Launch Templates › cs2-server › Actions › Launch instance from template › Launch instance.**
 2. Copie o **Public IPv4 address** da instância (EC2 › Instances) e cole na página **Servidor** do CSManager.
 3. Acompanhe a instalação por lá. O painel responde 2 a 3 minutos depois de criar a máquina e mostra a etapa atual, o download do CS2 (%, velocidade e tempo restante) e o log ao vivo.
-4. Quando terminar, o painel troca para o console. Passe o `connect <ip>:27015` para a galera. O IP muda toda semana.
+4. Quando terminar, o painel troca para o console. Passe o `connect <ip>:27015` para a galera (com senha: `connect <ip>:27015; password <senha>`). O IP muda toda semana.
 5. Jogue.
 6. Quando todo mundo sair, a máquina se desliga e se exclui sozinha depois de 60 minutos. Se quiser excluir antes, use Terminate no console.
 
@@ -90,11 +95,13 @@ Cada mod só é baixado quando a versão muda; a instalada fica anotada em `addo
 
 Saiu update da Valve no meio da jogatina? Clique em **Reiniciar** no painel. Se o update quebrar o Metamod ou o CounterStrikeSharp e ainda não houver correção, veja *Problemas comuns*.
 
-O plugin CSManager e os CFGs vêm do `master` no setup. Para atualizá-los numa máquina já no ar, rode `sudo bash /root/cs2-setup.sh`.
+O plugin CSManager e os CFGs vêm do `master` no setup. Para atualizá-los numa máquina já no ar, rode `sudo bash /root/cs2-setup.sh` (veja os efeitos em *Mudanças no plugin e nos CFGs*).
+
+O plugin é compilado uma vez, no setup. Se o CounterStrikeSharp mudar de versão num **Reiniciar** e o plugin parar de carregar (`css_plugins list`), rode o setup de novo para recompilar.
 
 ## Comandos do plugin (console do CS2)
 
-Só os SteamIDs autorizados em `plugin/CSManagerPlugin.cs` podem usar.
+Dentro do jogo, só os SteamIDs autorizados em `plugin/CSManagerPlugin.cs` podem usar. Pelo console do servidor (painel ou RCON) não há essa restrição.
 
 | Comando | O que faz |
 |---|---|
@@ -102,21 +109,27 @@ Só os SteamIDs autorizados em `plugin/CSManagerPlugin.cs` podem usar.
 | `csm_start_x1` | executa `x1.cfg` |
 | `csm_map <mapa ou id da workshop>` | troca o mapa |
 | `csm_score <id do sorteio>` | mostra o placar do sorteio no chat |
-| `csm_bot <ct\|tr> [quantidade] [easy\|normal\|hard\|expert]` | adiciona bots. Padrão: 1 bot expert. Ex.: `csm_bot ct 2` |
+| `csm_bot <ct\|tr> [quantidade] [easy\|normal\|hard\|expert]` | adiciona bots (`t` também vale para TR). Padrão: 1 bot expert. Ex.: `csm_bot ct 2` |
 | `csm_bot_kick [ct\|tr]` | remove os bots de um lado ou, sem argumento, de todos |
 
-Num mix com bots, rode o `csm_bot` **depois** do `csm_start_mix`.
+Detalhes que pegam:
+
+- Num mix com bots, rode o `csm_bot` **depois** do `csm_start_mix`, que remove os bots.
+- Depois de trocar de mapa (`csm_map`), rode o `csm_start_mix` de novo: ao carregar um mapa, o CS2 volta a aplicar a configuração padrão do modo competitivo.
+- O `csm_bot` desliga o balanceamento de times (`mp_limitteams 0`, `mp_autoteambalance 0`, os mesmos valores do `mix.cfg`) e muda o `bot_difficulty` para a dificuldade pedida. Os valores ficam assim até outra configuração mudar.
+- Mensagens de uso e de erro aparecem só para quem digitou o comando (e na resposta do painel).
 
 ## Painel `/server`
 
 Na página **Servidor** do CSManager, informe o IP da semana (fica salvo no navegador). Dá para:
 
 - ver o console do CS2 ao vivo e mandar comandos, com autocomplete (↑↓ navega, Tab completa, Enter envia). A lista junta os comandos comentados em pt-BR com o `cvarlist` do próprio servidor;
+- comandos que derrubam o servidor ou encerram a partida (`quit`, troca de mapa, `csm_start_mix`…) pedem confirmação;
 - acompanhar a instalação de uma máquina nova (etapas, download do CS2 e log);
 - **Iniciar**, **Reiniciar** (já atualiza o CS2 e os mods), **Parar** e **Forçar** (mata o processo) o serviço `cs2`;
 - acompanhar CPU, memória, disco, rede, jogadores e mapa.
 
-O painel não liga nem desliga a EC2: só controla o CS2 dentro dela.
+O painel não liga nem desliga a EC2: só controla o CS2 dentro dela. Tokens e senhas aparecem como `••••••` no console, no log da instalação e no autocomplete.
 
 ## Comandos úteis (SSH)
 
@@ -129,7 +142,7 @@ sudo systemctl restart cs2              # reinicia e atualiza CS2, Metamod e Cou
 sudo systemctl stop cs2-idle.timer      # pausa o auto-desligar
 cs2-idle-check --dry-run                # quantos jogadores e bots estão online
 journalctl -u cs2-agent -f              # log do agente do painel
-sudo nano /etc/cs2/cs2.env              # muda a configuração (depois: restart cs2)
+sudo nano /etc/cs2/cs2.env              # muda a configuração (depois: restart cs2 e cs2-agent)
 ```
 
 ## Configuração (`/etc/cs2/cs2.env` ou `export` no User Data)
@@ -140,15 +153,18 @@ sudo nano /etc/cs2/cs2.env              # muda a configuração (depois: restart
 | `CS2_HOSTNAME` | `COVID-19 - powered by Bazzi` | nome do servidor |
 | `CS2_WORKSHOP_MAP` | `3070923343` | mapa inicial da Workshop |
 | `CS2_WORKSHOP_COLLECTION` | `3095446482` | coleção da Workshop |
-| `CS2_MAXPLAYERS` | `14` | máximo de jogadores, também liberado no competitivo |
+| `CS2_START_MAP` | `de_dust2` | mapa inicial quando `CS2_WORKSHOP_MAP` está vazio |
+| `CS2_MAXPLAYERS` | `14` | máximo de jogadores, também liberado no competitivo. Mudar depois do setup exige rodar o setup de novo |
 | `CS2_PORT` | `27015` | porta do jogo |
-| `CS2_IDLE_MINUTES` | `60` | minutos sem jogadores até desligar; `0` desativa |
+| `CS2_SERVER_PASSWORD` | — | senha para entrar no servidor (letras, números, `_` e `-`); vazia = aberto |
+| `CS2_IDLE_MINUTES` | `60` | minutos sem jogadores até desligar; `0` desativa (inclusive o desligamento quando o setup falha) |
 | `CS2_RCON_PASSWORD` | gerada | senha do RCON |
 | `CS2_STEAM_API_KEY` | — | opcional; vira o `-authkey`, se a coleção não carregar sem ele |
 | `CS2_DISABLE_MODS` | `0` | `1` sobe o servidor sem Metamod/CounterStrikeSharp |
 | `CS2_SKIP_UPDATE` | `0` | `1` não procura atualização do CS2 e dos mods a cada start |
-| `CS2_REPO_REF` | `master` | branch de onde vêm o plugin, os CFGs e o agente |
-| `CS2_AGENT_SECRET` | — | segredo do painel `/server` (≥ 16 caracteres, igual ao da Vercel); sem ele o agente fica desligado |
+| `CS2_REPO_REF` | `master` | branch de onde vêm o setup, o plugin, os CFGs e o agente |
+| `CS2_REPO_URL` | este repositório | repositório git usado pelo setup (para forks) |
+| `CS2_AGENT_SECRET` | — | segredo do painel `/server` (≥ 16 caracteres `[A-Za-z0-9_-]`, igual ao da Vercel); sem ele o agente fica desligado |
 | `CS2_AGENT_PORT` | `27080` | porta TCP do agente do painel |
 
 ## Mudanças no plugin e nos CFGs
@@ -158,12 +174,19 @@ O servidor baixa tudo do GitHub na hora do setup. Por isso, faça **push no `mas
 - **CFGs:** edite em [`cfg/`](cfg/). Não coloque segredos neles.
 - **Plugin:** veja a skill `/cs2-plugin`. Ele exige o **.NET 10**, porque o CounterStrikeSharp.API ≥ 1.0.381 só suporta `net10.0`.
 
-Com a máquina já no ar, dá para reaplicar tudo com `sudo bash /root/cs2-setup.sh`. A configuração salva é reaproveitada.
+Com a máquina já no ar, dá para reaplicar tudo com `sudo bash /root/cs2-setup.sh`. A configuração salva é reaproveitada. Antes de rodar, saiba que ele:
+
+- **reinicia o CS2** no fim (todo mundo é desconectado) e bloqueia os comandos do painel enquanto roda;
+- confere os ~60 GB do jogo de novo, o que leva alguns minutos;
+- usa a cópia do `setup.sh` baixada quando a máquina foi criada. Para pegar um setup novo, baixe o arquivo de novo antes;
+- não apaga um valor salvo com uma variável vazia: para limpar, edite o `/etc/cs2/cs2.env`.
 
 ## Problemas comuns
 
-- **Setup falhou:** o painel mostra a etapa e o fim do log; o log completo fica em `/var/log/cs2-setup.log`. A máquina agenda o desligamento para daqui a `CS2_IDLE_MINUTES` minutos, para não ficar cobrando. Para cancelar e investigar, rode `sudo shutdown -c`.
+- **Setup falhou:** o painel mostra a etapa e o fim do log; o log completo fica em `/var/log/cs2-setup.log`. A máquina agenda o desligamento para daqui a `CS2_IDLE_MINUTES` minutos, para não ficar cobrando, mesmo quando a falha é logo no início (token de exemplo, disco pequeno). Para cancelar e investigar, rode `sudo shutdown -c`; rodar o setup de novo também cancela. Se a falha for antes de o agente subir, o painel fica sem resposta: veja o motivo em EC2 › **Get system log**.
+- **Sem SSH configurado** não há como entrar na máquina: os comandos desta página que usam `sudo` precisam do IP para SSH e do key pair informados na stack.
 - **O CS2 não sobe depois de um update da Valve**, o que costuma quebrar o Metamod ou o CounterStrikeSharp por algumas horas: primeiro tente **Reiniciar**, que já baixa a correção se ela tiver saído. Se ainda não saiu, troque `CS2_DISABLE_MODS="1"` em `/etc/cs2/cs2.env` e rode `sudo systemctl restart cs2`. O servidor sobe sem plugin.
-- **O plugin não compilou:** o servidor sobe sem ele. O log fica em `/var/log/cs2-plugin-build.log`.
-- **Painel sem resposta:** numa máquina recém-criada, espere 2 a 3 minutos (o agente sobe depois dos pacotes do sistema). Depois disso, confira se a porta TCP 27080 está liberada no Security Group, se o `CS2_AGENT_SECRET` da Vercel é igual ao do User Data e se o agente está rodando (`systemctl status cs2-agent`). Uma assinatura recusada aparece no `journalctl -u cs2-agent`.
+- **O plugin não compilou:** o servidor sobe sem ele e o painel mostra um aviso. O log fica em `/var/log/cs2-plugin-build.log`.
+- **Painel sem resposta:** numa máquina recém-criada, espere 2 a 3 minutos (o agente sobe depois dos pacotes do sistema). Depois disso, confira se a porta TCP 27080 está liberada no Security Group e se o agente está rodando (`systemctl status cs2-agent`). Se o `CS2_AGENT_SECRET` da Vercel for diferente do informado na AWS, o painel avisa que o agente recusou a assinatura.
+- **Desconhecidos entrando no servidor:** defina `CS2_SERVER_PASSWORD`. Quem entra conta como jogador e impede o auto-desligar.
 - **Limite de 10 jogadores no competitivo:** confira `game/csgo/gamemodes_server.txt`, que é gerado pelo setup.

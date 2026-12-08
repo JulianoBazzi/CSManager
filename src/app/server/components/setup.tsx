@@ -1,11 +1,13 @@
 'use client';
 
 import { Box, Flex, Icon, Progress, Stack, Text } from '@chakra-ui/react';
+import { useInterval } from '@julianobazzi/nextjs-utils';
 import { formatBytes, formatPercentage, formatSecondsToDuration } from '@julianobazzi/utils';
-import { useEffect, useMemo, useRef } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { RiDownloadCloud2Line, RiErrorWarningLine } from 'react-icons/ri';
 
 import { CONSOLE_LINE_COLORS } from '~/app/server/components/console';
+import { useStickToBottom } from '~/app/server/components/use-stick-to-bottom';
 import Card from '~/components/Card';
 import type IServerStatus from '~/models/Server/IServerStatus';
 import { useServerSetup } from '~/services/hooks/useServer';
@@ -26,12 +28,16 @@ interface IServerSetupProps {
 
 /** Instalação da máquina (server/setup.sh) ao vivo: etapa, download do CS2 e o log do setup. */
 export function ServerSetup({ host, status, state }: IServerSetupProps) {
-  const { data, error } = useServerSetup(host, true);
+  const failed = state === 'setup_failed';
+  // Depois da falha o log não muda mais: uma consulta basta.
+  const { data, error } = useServerSetup(host, !failed);
   const logRef = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(() => Date.now());
+
+  useInterval(() => setNow(Date.now()), failed ? null : 1_000);
 
   const setup = data?.setup ?? status?.setup ?? null;
   const download = data?.download ?? null;
-  const failed = state === 'setup_failed';
   const stateInfo = SERVER_PANEL_STATES[state];
 
   const lines = useMemo(
@@ -39,17 +45,15 @@ export function ServerSetup({ host, status, state }: IServerSetupProps) {
     [data?.lines]
   );
 
-  // O log do setup só cresce: mantém sempre o fim à vista.
-  useEffect(() => {
-    const element = logRef.current;
-
-    if (element && lines.length > 0) {
-      element.scrollTop = element.scrollHeight;
-    }
-  }, [lines]);
+  // O log do setup só cresce: mantém o fim à vista, a não ser que o usuário tenha rolado para cima.
+  const lastLine = lines.at(-1);
+  const { onScroll: handleLogScroll } = useStickToBottom(
+    logRef,
+    lastLine ? `${lines.length}:${lastLine.text}` : undefined
+  );
 
   const progress = setup ? getSetupProgress(setup, download) : null;
-  const elapsed = setup ? Math.max((failed ? setup.updated_at : Date.now() / 1000) - setup.started_at, 0) : null;
+  const elapsed = setup ? Math.max((failed ? setup.updated_at : now / 1000) - setup.started_at, 0) : null;
   const rxRate = status?.system.net_rx_rate;
   const remaining = estimateDownloadSeconds(download, rxRate);
 
@@ -170,6 +174,7 @@ export function ServerSetup({ host, status, state }: IServerSetupProps) {
 
       <Box
         ref={logRef}
+        onScroll={handleLogScroll}
         h={{ base: '300px', lg: '400px' }}
         overflowY="auto"
         px="4"

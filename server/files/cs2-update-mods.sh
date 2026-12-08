@@ -14,7 +14,12 @@ ADDONS_DIR="$CSGO_DIR/addons"
 # Builds do branch master do Metamod (os mesmos de metamodsource.net/downloads.php?branch=master e das
 # prereleases 2.0.0.x do GitHub); mmsource-latest-linux contém só o nome do arquivo mais novo.
 METAMOD_URL=https://mms.alliedmods.net/mmsdrop/2.0
+CSS_REPO=https://github.com/roflmuffin/CounterStrikeSharp
 CSS_RELEASE_API=https://api.github.com/repos/roflmuffin/CounterStrikeSharp/releases/latest
+CSS_ASSET_PREFIX=counterstrikesharp-with-runtime-linux-
+
+# Falha passageira de rede não pode impedir o servidor de subir atualizado.
+fetch() { curl -fsSL --retry 3 --retry-delay 3 "$@"; }
 
 log() { echo "[cs2-update-mods] $*"; }
 
@@ -23,7 +28,7 @@ save_version() { printf '%s\n' "$2" >"$ADDONS_DIR/.csm-$1-version"; }
 
 update_metamod() {
   local file
-  file="$(curl -fsSL -m 30 "$METAMOD_URL/mmsource-latest-linux" | tr -d '[:space:]')"
+  file="$(fetch -m 30 "$METAMOD_URL/mmsource-latest-linux" | tr -d '[:space:]')"
   # Só a v2 (Source 2/CS2). Não usar o "Latest" do GitHub: lá ele aponta para a 1.x (CS:GO); as 2.0 são prerelease.
   if [[ "$file" != mmsource-2.*-linux.tar.gz ]]; then
     log "ERRO: resposta inesperada ao buscar a versão do Metamod 2.x: '$file'."
@@ -36,7 +41,7 @@ update_metamod() {
   fi
 
   log "Baixando Metamod $file..."
-  if ! curl -fsSL -m 300 "$METAMOD_URL/$file" | tar -xz -C "$CSGO_DIR"; then
+  if ! fetch -m 300 "$METAMOD_URL/$file" | tar -xz -C "$CSGO_DIR"; then
     log "ERRO: falha ao baixar/extrair $file."
     return 1
   fi
@@ -44,12 +49,29 @@ update_metamod() {
   log "Metamod atualizado para $file."
 }
 
+# URL do zip "with-runtime" da última release. A API do GitHub só aceita 60 chamadas por hora por IP (e o
+# IP de uma EC2 já foi de outra máquina): se ela falhar, a versão sai do redirect de /releases/latest.
+counterstrikesharp_url() {
+  local url tag
+  url="$(fetch -m 30 "$CSS_RELEASE_API" 2>/dev/null |
+    jq -r --arg prefix "$CSS_ASSET_PREFIX" \
+      '[.assets[] | select(.name | startswith($prefix)) | .browser_download_url][0] // empty' 2>/dev/null || true)"
+
+  if [[ -z "$url" ]]; then
+    tag="$(fetch -m 30 -o /dev/null -w '%{url_effective}' "$CSS_REPO/releases/latest" 2>/dev/null || true)"
+    tag="${tag##*/}"
+    if [[ "$tag" =~ ^v[0-9]+(\.[0-9]+)+$ ]]; then
+      url="$CSS_REPO/releases/download/$tag/$CSS_ASSET_PREFIX${tag#v}.zip"
+    fi
+  fi
+  printf '%s' "$url"
+}
+
 update_counterstrikesharp() {
   local url name tmp
-  url="$(curl -fsSL -m 30 "$CSS_RELEASE_API" |
-    jq -r '[.assets[] | select(.name | startswith("counterstrikesharp-with-runtime-linux-")) | .browser_download_url][0] // empty')"
+  url="$(counterstrikesharp_url)"
   if [[ -z "$url" ]]; then
-    log "ERRO: não achei o zip 'counterstrikesharp-with-runtime-linux-*' na última release do CounterStrikeSharp."
+    log "ERRO: não achei o zip '${CSS_ASSET_PREFIX}*' na última release do CounterStrikeSharp."
     return 1
   fi
   name="${url##*/}"
@@ -61,7 +83,7 @@ update_counterstrikesharp() {
 
   log "Baixando CounterStrikeSharp $name..."
   tmp="$(mktemp -d)"
-  if ! curl -fsSL -m 600 "$url" -o "$tmp/css.zip" || ! unzip -oq "$tmp/css.zip" -d "$CSGO_DIR"; then
+  if ! fetch -m 600 "$url" -o "$tmp/css.zip" || ! unzip -oq "$tmp/css.zip" -d "$CSGO_DIR"; then
     rm -rf "$tmp"
     log "ERRO: falha ao baixar/extrair $name."
     return 1

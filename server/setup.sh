@@ -35,9 +35,9 @@ DOTNET_CHANNEL=10.0 # CounterStrikeSharp.API >= 1.0.381 exige net10.0
 MIN_FREE_GB=70
 
 CONFIG_VARS=(
-  CS2_GSLT CS2_HOSTNAME CS2_WORKSHOP_MAP CS2_WORKSHOP_COLLECTION CS2_MAXPLAYERS CS2_PORT
-  CS2_IDLE_MINUTES CS2_RCON_PASSWORD CS2_STEAM_API_KEY CS2_DISABLE_MODS CS2_SKIP_UPDATE CS2_REPO_URL CS2_REPO_REF
-  CS2_AGENT_SECRET CS2_AGENT_PORT
+  CS2_GSLT CS2_HOSTNAME CS2_WORKSHOP_MAP CS2_WORKSHOP_COLLECTION CS2_START_MAP CS2_MAXPLAYERS CS2_PORT
+  CS2_SERVER_PASSWORD CS2_IDLE_MINUTES CS2_RCON_PASSWORD CS2_STEAM_API_KEY CS2_DISABLE_MODS CS2_SKIP_UPDATE
+  CS2_REPO_URL CS2_REPO_REF CS2_AGENT_SECRET CS2_AGENT_PORT
 )
 
 export HOME="${HOME:-/root}" # o cloud-init (User Data) pode rodar sem HOME; o dotnet precisa dele
@@ -49,9 +49,9 @@ exec > >(tee -a "$LOG_FILE") 2>&1
 # --- Utilitários -----------------------------------------------------------------------------------
 
 START_TIME=$(date +%s)
-SAFETY_ARMED=0
 SHUTDOWN_MINUTES=0
 PLUGIN_STATUS="não instalado"
+PLUGIN_STATE=pending # pending | ok | failed (vai para o painel pelo status.json)
 AGENT_STATUS="desativado (defina CS2_AGENT_SECRET para usar o painel)"
 
 # Progresso para o painel: cada chamada de step() é uma etapa; o total é contado neste próprio arquivo.
@@ -71,9 +71,9 @@ json_string() {
 write_status() {
   {
     mkdir -p "$SETUP_STATUS_DIR"
-    printf '{"state":"%s","step":%s,"index":%d,"total":%d,"pid":%d,"started_at":%d,"updated_at":%d,"shutdown_minutes":%d}\n' \
+    printf '{"state":"%s","step":%s,"index":%d,"total":%d,"pid":%d,"started_at":%d,"updated_at":%d,"shutdown_minutes":%d,"plugin":"%s"}\n' \
       "$1" "$(json_string "$STEP_NAME")" "$STEP_INDEX" "$STEP_TOTAL" "$$" "$START_TIME" "$(date +%s)" \
-      "$SHUTDOWN_MINUTES" >"$SETUP_STATUS_FILE.tmp"
+      "$SHUTDOWN_MINUTES" "$PLUGIN_STATE" >"$SETUP_STATUS_FILE.tmp"
     chmod 644 "$SETUP_STATUS_FILE.tmp"
     mv -f "$SETUP_STATUS_FILE.tmp" "$SETUP_STATUS_FILE"
   } 2>/dev/null || true
@@ -95,21 +95,26 @@ fail() {
 on_err() { printf '[ERRO] Linha %s: o comando "%s" falhou.\n' "$1" "$2" >&2; }
 trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
 
-# Se o setup falhar depois das checagens, agenda o desligamento para a máquina não ficar ligada gerando custo.
+# Se o setup falhar (em qualquer ponto, inclusive nas checagens iniciais), agenda o desligamento para a
+# máquina não ficar ligada gerando custo. CS2_IDLE_MINUTES=0 desativa; valor inválido vira 60.
 on_exit() {
-  local code=$?
+  local code=$? minutes="${CS2_IDLE_MINUTES:-60}"
   if ((code == 0)); then
     return
   fi
   printf '\n[ERRO] Setup falhou (código %s). Log completo: %s\n' "$code" "$LOG_FILE" >&2
-  if ((SAFETY_ARMED)) && [[ "${CS2_IDLE_MINUTES:-0}" =~ ^[1-9][0-9]*$ ]]; then
-    shutdown -h "+$CS2_IDLE_MINUTES" "Setup do CS2 falhou; desligando para não gerar custo." || true
-    SHUTDOWN_MINUTES="$CS2_IDLE_MINUTES"
-    printf '[ERRO] A máquina vai desligar em %s min. Para cancelar e investigar: sudo shutdown -c\n' "$CS2_IDLE_MINUTES" >&2
+  [[ "$minutes" =~ ^[0-9]{1,5}$ ]] || minutes=60
+  minutes=$((10#$minutes))
+  if ((minutes > 0)) && shutdown -h "+$minutes" "Setup do CS2 falhou; desligando para não gerar custo." 2>/dev/null; then
+    SHUTDOWN_MINUTES="$minutes"
+    printf '[ERRO] A máquina vai desligar em %s min. Para cancelar e investigar: sudo shutdown -c\n' "$minutes" >&2
   fi
   write_status failed
 }
 trap on_exit EXIT
+
+# Reexecução depois de uma falha: cancela o desligamento que a tentativa anterior agendou.
+shutdown -c 2>/dev/null || true
 
 as_steam() {
   (cd "$STEAM_HOME" && runuser -u "$STEAM_USER" -- env HOME="$STEAM_HOME" USER="$STEAM_USER" LOGNAME="$STEAM_USER" "$@")
@@ -124,6 +129,8 @@ sanitize() {
   value="${value//\\/}"
   value="${value//\$/}"
   value="${value//\`/}"
+  value="${value//$'\n'/}"
+  value="${value//$'\r'/}"
   printf '%s' "$value"
 }
 
@@ -153,8 +160,10 @@ CS2_GSLT="${CS2_GSLT:-}"
 CS2_HOSTNAME="${CS2_HOSTNAME:-COVID-19 - powered by Bazzi}"
 CS2_WORKSHOP_MAP="${CS2_WORKSHOP_MAP-3070923343}"
 CS2_WORKSHOP_COLLECTION="${CS2_WORKSHOP_COLLECTION-3095446482}"
+CS2_START_MAP="${CS2_START_MAP:-de_dust2}" # só vale com CS2_WORKSHOP_MAP vazio
 CS2_MAXPLAYERS="${CS2_MAXPLAYERS:-14}"
 CS2_PORT="${CS2_PORT:-27015}"
+CS2_SERVER_PASSWORD="${CS2_SERVER_PASSWORD:-}"
 CS2_IDLE_MINUTES="${CS2_IDLE_MINUTES:-60}"
 CS2_RCON_PASSWORD="${CS2_RCON_PASSWORD:-}"
 CS2_STEAM_API_KEY="${CS2_STEAM_API_KEY:-}"
@@ -187,6 +196,10 @@ check_requirements() {
   [[ -z "$CS2_AGENT_SECRET" || "$CS2_AGENT_SECRET" =~ ^[A-Za-z0-9_-]{16,}$ ]] ||
     fail "CS2_AGENT_SECRET deve ter 16+ caracteres [A-Za-z0-9_-]. Gere com: openssl rand -hex 32"
 
+  [[ "$CS2_SERVER_PASSWORD" =~ ^[A-Za-z0-9_-]*$ ]] ||
+    fail "CS2_SERVER_PASSWORD só pode ter letras, números, '_' e '-' (sem espaços), para funcionar no 'password' do console."
+  [[ "$CS2_START_MAP" =~ ^[A-Za-z0-9_]+$ ]] || fail "CS2_START_MAP inválido: use o nome do mapa (ex.: de_dust2)."
+
   for var in CS2_MAXPLAYERS CS2_PORT CS2_IDLE_MINUTES CS2_AGENT_PORT; do
     is_uint "${!var}" || fail "$var deve ser um número inteiro (recebido: '${!var}')."
   done
@@ -202,7 +215,6 @@ check_requirements() {
   fi
 
   echo "Sistema: $os_id $(uname -r) | CPUs: $(nproc) | RAM: $(free -g | awk '/^Mem:/ {print $2}') GB"
-  SAFETY_ARMED=1
 }
 
 setup_swap() {
@@ -300,7 +312,10 @@ install_cs2() {
   step "Baixando o CS2 (~60 GB, demora alguns minutos)"
   local attempt ok=0
   for attempt in 1 2 3; do
-    if as_steam "$STEAMCMD_DIR/steamcmd.sh" +force_install_dir "$CS2_DIR" +login anonymous +app_update 730 validate +quit &&
+    # timeout: SteamCMD travado não pode deixar o setup (e a máquina) rodando para sempre; a tentativa
+    # seguinte continua o download de onde parou.
+    if as_steam timeout 60m "$STEAMCMD_DIR/steamcmd.sh" +force_install_dir "$CS2_DIR" +login anonymous \
+      +app_update 730 validate +quit &&
       [[ -x "$CS2_BIN" ]]; then
       ok=1
       break
@@ -318,8 +333,15 @@ install_cs2() {
 # Mesmo script que o cs2-prestart roda a cada start do servidor (só baixa o que mudou).
 install_mods() {
   step "Instalando Metamod:Source e CounterStrikeSharp"
-  as_steam env CSGO_DIR="$CSGO_DIR" /usr/local/bin/cs2-update-mods ||
-    fail "Não consegui instalar o Metamod/CounterStrikeSharp (veja as mensagens acima)."
+  local attempt
+  for attempt in 1 2 3; do
+    if as_steam env CSGO_DIR="$CSGO_DIR" /usr/local/bin/cs2-update-mods; then
+      return 0
+    fi
+    warn "Falha ao instalar os mods (tentativa $attempt de 3); tentando de novo em 20 s..."
+    sleep 20
+  done
+  fail "Não consegui instalar o Metamod/CounterStrikeSharp (veja as mensagens acima)."
 }
 
 install_plugin() {
@@ -329,10 +351,12 @@ install_plugin() {
     warn "Falha ao compilar o plugin CSManager; o servidor sobe sem ele. Log: $PLUGIN_LOG"
     tail -n 20 "$PLUGIN_LOG" >&2 || true
     PLUGIN_STATUS="FALHOU (ver $PLUGIN_LOG)"
+    PLUGIN_STATE=failed
     return 0
   fi
   install -D -m 644 "$dll" "$CSGO_DIR/addons/counterstrikesharp/plugins/CSManagerPlugin/CSManagerPlugin.dll"
   PLUGIN_STATUS="instalado ($(git -C "$REPO_DIR" log -1 --format=%h))"
+  PLUGIN_STATE=ok
   echo "Plugin $PLUGIN_STATUS"
 }
 
@@ -375,8 +399,9 @@ write_env_file() {
   install -d -m 755 "$(dirname "$ENV_FILE")"
   install -m 600 /dev/null "$ENV_FILE"
   {
-    echo "# Gerado por server/setup.sh em $(date '+%Y-%m-%d %H:%M'). Contém segredos (GSLT e RCON)."
-    echo "# Depois de editar: sudo systemctl restart cs2"
+    echo "# Gerado por server/setup.sh em $(date '+%Y-%m-%d %H:%M'). Contém segredos (GSLT, RCON e painel)."
+    echo "# Depois de editar: sudo systemctl restart cs2 (e cs2-agent, se mudou CS2_AGENT_* ou alguma senha)."
+    echo "# CS2_MAXPLAYERS também precisa do setup de novo (gamemodes_server.txt): sudo bash /root/cs2-setup.sh"
     local var
     for var in "${CONFIG_VARS[@]}"; do
       printf '%s="%s"\n' "$var" "$(sanitize "${!var}")"
@@ -476,12 +501,15 @@ public_ip() {
 }
 
 print_summary() {
-  local status="$1" idle_text minutes
+  local status="$1" idle_text minutes connect_suffix=""
   minutes=$((($(date +%s) - START_TIME) / 60))
   if ((CS2_IDLE_MINUTES > 0)); then
     idle_text="após ${CS2_IDLE_MINUTES} min sem jogadores"
   else
     idle_text="desativado"
+  fi
+  if [[ -n "$CS2_SERVER_PASSWORD" ]]; then
+    connect_suffix="; password <a senha do servidor>"
   fi
 
   cat <<EOF
@@ -489,7 +517,7 @@ print_summary() {
 =====================================================================
  ${status}  (setup levou ${minutes} min)
 
-   No console do CS2:  connect $(public_ip):${CS2_PORT}
+   No console do CS2:  connect $(public_ip):${CS2_PORT}${connect_suffix}
    Nome:               ${CS2_HOSTNAME}
    Plugin CSManager:   ${PLUGIN_STATUS}
    Agente do painel:   ${AGENT_STATUS}

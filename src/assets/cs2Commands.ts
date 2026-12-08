@@ -8,7 +8,7 @@ export const cs2Commands: ICuratedServerCommand[] = [
   {
     name: 'csm_start_mix',
     kind: 'command',
-    description: 'Executa o mix.cfg e anuncia que a partida do mix está valendo.',
+    description: 'Executa o mix.cfg e anuncia que a partida do mix está valendo. Remove os bots: adicione-os depois.',
   },
   { name: 'csm_start_x1', kind: 'command', description: 'Executa o x1.cfg e anuncia que o x1 está valendo.' },
   {

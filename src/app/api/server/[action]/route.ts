@@ -1,13 +1,17 @@
 import { NextResponse } from 'next/server';
 
 import { CS2_AGENT_PORT, CS2_AGENT_SECRET } from '~/config/constants';
-import { callServerAgent } from '~/services/serverAgent';
-import { getAuthUser, isServerPanelAdmin } from '~/utils/auth';
-import { isAllowedAgentHost } from '~/utils/cs2Server';
+import { callServerAgent, ServerAgentError } from '~/services/serverAgent';
+import { getAuthUser, getPanelAuthUser, isServerPanelAdmin } from '~/utils/auth';
+import { isAllowedAgentHost, SERVER_PANEL_HEADER } from '~/utils/cs2Server';
 
 // Proxy do painel /server para o agente do servidor CS2 (server/files/cs2-agent.py).
 // GET  access | status | setup | logs | cvars   (?host=<ip>[&after=<cursor>])
 // POST command | service                ({ host, command } | { host, action })
+//
+// A sessão vem de um cookie, então toda ação (menos access) exige o header SERVER_PANEL_HEADER: um
+// formulário ou link de outro site não consegue mandar header próprio, e assim não dispara comandos nem
+// faz o proxy assinar uma requisição para um endereço escolhido por terceiros (CSRF).
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
@@ -24,8 +28,26 @@ interface IPostBody {
 
 const CVARS_TIMEOUT_MS = 25_000;
 
-async function authorize(): Promise<NextResponse | null> {
-  const user = await getAuthUser();
+function isPanelRequest(request: Request): boolean {
+  const site = request.headers.get('sec-fetch-site');
+
+  if (site && site !== 'same-origin') {
+    return false;
+  }
+
+  if (request.headers.get(SERVER_PANEL_HEADER) !== '1') {
+    return false;
+  }
+
+  return request.method !== 'POST' || (request.headers.get('content-type') ?? '').startsWith('application/json');
+}
+
+async function authorize(request: Request): Promise<NextResponse | null> {
+  if (!isPanelRequest(request)) {
+    return NextResponse.json({ error: 'Requisição recusada: use o painel do servidor.' }, { status: 403 });
+  }
+
+  const user = await getPanelAuthUser();
 
   if (!user) {
     return NextResponse.json({ error: 'Sessão expirada: faça login novamente.' }, { status: 401 });
@@ -53,8 +75,25 @@ function notFound() {
 async function proxy(host: string, method: 'GET' | 'POST', path: string, payload?: unknown, timeoutMs?: number) {
   try {
     const { status, data } = await callServerAgent(host, method, path, payload, timeoutMs);
+
+    // 401 aqui é o agente recusando a assinatura; para o navegador, 401 significa sessão expirada.
+    if (status === 401) {
+      return NextResponse.json(
+        {
+          error:
+            'O agente recusou a assinatura: o CS2_AGENT_SECRET da Vercel é diferente do informado ao criar a ' +
+            'máquina (ou o relógio dela está errado).',
+        },
+        { status: 502 }
+      );
+    }
+
     return NextResponse.json(data, { status });
   } catch (error) {
+    if (error instanceof ServerAgentError) {
+      return NextResponse.json({ error: error.message }, { status: 502 });
+    }
+
     console.error(`Erro ao chamar o agente em ${host}:${CS2_AGENT_PORT}${path}:`, error);
     return NextResponse.json(
       {
@@ -75,7 +114,7 @@ export async function GET(request: Request, { params }: IRouteParams) {
     return NextResponse.json({ allowed: isServerPanelAdmin(await getAuthUser()) });
   }
 
-  const denied = await authorize();
+  const denied = await authorize(request);
 
   if (denied) {
     return denied;
@@ -106,7 +145,7 @@ export async function GET(request: Request, { params }: IRouteParams) {
 
 export async function POST(request: Request, { params }: IRouteParams) {
   const { action } = await params;
-  const denied = await authorize();
+  const denied = await authorize(request);
 
   if (denied) {
     return denied;

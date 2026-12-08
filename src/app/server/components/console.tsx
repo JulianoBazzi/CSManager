@@ -2,10 +2,12 @@
 
 import { Box, Button, chakra, Flex, Icon, IconButton, Input, Kbd, Spinner, Switch, Text } from '@chakra-ui/react';
 import { useInterval, useLocalStorage, usePageVisibility } from '@julianobazzi/nextjs-utils';
-import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { type KeyboardEvent, memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { RiEraserLine, RiPauseLine, RiPlayLine, RiSearchLine } from 'react-icons/ri';
 
+import { useStickToBottom } from '~/app/server/components/use-stick-to-bottom';
 import { cs2Commands } from '~/assets/cs2Commands';
+import { Alert, type AlertHandle } from '~/components/Alert';
 import Card from '~/components/Card';
 import type IServerCommand from '~/models/Server/IServerCommand';
 import { getServerLogs, sendServerCommand, useServerCvars } from '~/services/hooks/useServer';
@@ -13,6 +15,8 @@ import {
   type ConsoleLineKind,
   classifyLogLine,
   filterServerCommands,
+  getCommandRisk,
+  isPasswordCommand,
   mergeServerCommands,
   SERVER_PANEL_STATES,
   type ServerPanelState,
@@ -47,6 +51,20 @@ interface IConsoleLine {
   kind: ConsoleLineKind;
 }
 
+// Memoizada: a cada lote de linhas novas só as novas renderizam (o console guarda até 1.500).
+const ConsoleLineRow = memo(function ConsoleLineRow({ text, kind }: Omit<IConsoleLine, 'id'>) {
+  return (
+    <Text color={CONSOLE_LINE_COLORS[kind]} fontStyle={kind === 'system' ? 'italic' : undefined}>
+      {text || ' '}
+    </Text>
+  );
+});
+
+/** Esconde o valor de comandos de senha no eco do console. */
+function maskPasswords(command: string): string {
+  return command.replace(/((?:rcon_password|sv_password)\s+)\S+/gi, '$1••••••');
+}
+
 /** Divide o nome em [antes, trecho digitado, depois] para sublinhar o que casou com a busca. */
 function splitMatch(name: string, term: string): [string, string, string] {
   const index = name.toLowerCase().indexOf(term.trim().toLowerCase());
@@ -79,7 +97,10 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
   const [focused, setFocused] = useState(false);
   const [historyIndex, setHistoryIndex] = useState(-1);
   const [sending, setSending] = useState(false);
+  const [pendingCommand, setPendingCommand] = useState<{ command: string; risk: string } | null>(null);
 
+  const alertRef = useRef<AlertHandle>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
   const hostRef = useRef(host);
   const cursorRef = useRef<string | undefined>(undefined);
   const lineIdRef = useRef(0);
@@ -163,16 +184,8 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
 
   useInterval(fetchLogs, visible ? LOGS_REFRESH_MS : null);
 
-  // Rola para o fim quando chegam linhas (a não ser que esteja pausado ou filtrando).
-  useEffect(() => {
-    const element = logRef.current;
-
-    if (!element || paused || search || visibleLines.length === 0) {
-      return;
-    }
-
-    element.scrollTop = element.scrollHeight;
-  }, [visibleLines, paused, search]);
+  // Acompanha o fim quando chegam linhas, a não ser que esteja pausado, filtrando ou lendo mais acima.
+  const { onScroll: handleLogScroll, stick } = useStickToBottom(logRef, visibleLines.at(-1)?.id, !paused && !search);
 
   useEffect(() => {
     if (showSuggestions) {
@@ -180,18 +193,32 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
     }
   }, [activeSuggestion, showSuggestions]);
 
-  async function submit(raw: string) {
+  async function submit(raw: string, confirmed = false) {
     const command = raw.trim();
 
     if (!command || sending) {
       return;
     }
 
+    const risk = confirmed ? null : getCommandRisk(command);
+
+    if (risk) {
+      setPendingCommand({ command, risk });
+      alertRef.current?.onOpenAlert();
+      return;
+    }
+
     setInput('');
     setHistoryIndex(-1);
     setDismissed(false);
-    setHistory([command, ...history.filter(item => item !== command)].slice(0, MAX_HISTORY));
-    appendLines([`> ${command}`], 'input');
+
+    // Senha digitada não fica guardada no navegador nem aparece no eco.
+    if (!isPasswordCommand(command)) {
+      setHistory([command, ...history.filter(item => item !== command)].slice(0, MAX_HISTORY));
+    }
+
+    stick();
+    appendLines([`> ${maskPasswords(command)}`], 'input');
     setSending(true);
 
     try {
@@ -254,6 +281,29 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
 
   return (
     <Card overflow="visible" minW="0">
+      <Alert
+        ref={alertRef}
+        cancelRef={cancelRef}
+        title="Enviar este comando?"
+        message={pendingCommand ? `${pendingCommand.command}: ${pendingCommand.risk}` : ''}
+      >
+        <Button ref={cancelRef} variant="ghost" onClick={() => alertRef.current?.onCloseAlert()}>
+          Cancelar
+        </Button>
+        <Button
+          colorPalette="red"
+          onClick={() => {
+            alertRef.current?.onCloseAlert();
+
+            if (pendingCommand) {
+              submit(pendingCommand.command, true);
+            }
+          }}
+        >
+          Enviar
+        </Button>
+      </Alert>
+
       <Flex
         align="center"
         justify="space-between"
@@ -350,6 +400,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
 
       <Box
         ref={logRef}
+        onScroll={handleLogScroll}
         h={{ base: '360px', lg: '520px' }}
         overflowY="auto"
         px="4"
@@ -366,15 +417,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
             {search ? 'Nenhuma linha com esse filtro.' : 'Aguardando o console do servidor…'}
           </Text>
         ) : (
-          visibleLines.map(line => (
-            <Text
-              key={line.id}
-              color={CONSOLE_LINE_COLORS[line.kind]}
-              fontStyle={line.kind === 'system' ? 'italic' : undefined}
-            >
-              {line.text || ' '}
-            </Text>
-          ))
+          visibleLines.map(line => <ConsoleLineRow key={line.id} text={line.text} kind={line.kind} />)
         )}
       </Box>
 
@@ -477,6 +520,7 @@ export function ServerConsole({ host, state }: IServerConsoleProps) {
           </Text>
           <chakra.input
             ref={inputRef}
+            aria-label="Comando para o console do servidor"
             flex="1"
             minW="0"
             bg="transparent"

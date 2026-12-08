@@ -76,13 +76,13 @@ git clone git@github.com:JulianoBazzi/CSManager.git
 cd CSManager
 
 # 2. Instale as dependências
-npm install
+pnpm install
 
 # 3. Configure o ambiente
 cp .env.example .env.local   # depois preencha os valores abaixo
 
 # 4. Rode o servidor de desenvolvimento
-npm run dev
+pnpm dev
 ```
 
 A aplicação roda em [http://localhost:3000](http://localhost:3000).
@@ -104,11 +104,13 @@ A aplicação roda em [http://localhost:3000](http://localhost:3000).
 
 | Script | Descrição |
 |--------|-----------|
-| `npm run dev` | Inicia o servidor de desenvolvimento |
-| `npm run build` | Build de produção |
-| `npm run start` | Inicia o servidor de produção |
-| `npm run lint` | Lint com Biome |
-| `npm run lint:fix` | Lint com correção automática (Biome) |
+| `pnpm dev` | Inicia o servidor de desenvolvimento |
+| `pnpm build` | Build de produção |
+| `pnpm start` | Inicia o servidor de produção |
+| `pnpm lint` | Lint com Biome |
+| `pnpm lint:fix` | Lint com correção automática (Biome) |
+| `pnpm test` | Testes unitários (Vitest) |
+| `pnpm test:watch` | Testes em modo watch |
 
 ## Licença
 

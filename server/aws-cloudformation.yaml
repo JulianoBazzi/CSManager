@@ -4,24 +4,28 @@ Description: >-
   Toda segunda: EC2 > Launch Templates > cs2-server > Launch instance from template. Ver server/README.md.
 
 # Este arquivo vai para o GitHub: o token e o segredo entram como parâmetros na hora de criar a stack, nunca aqui.
+# NoEcho só esconde os valores na tela do CloudFormation: eles ficam em texto puro no User Data do Launch
+# Template, legível por quem tem acesso de leitura ao EC2 desta conta.
 
 Metadata:
   AWS::CloudFormation::Interface:
     ParameterGroups:
       - Label:
           default: Segredos (ficam só na AWS)
-        Parameters: [Gslt, AgentSecret]
+        Parameters: [Gslt, AgentSecret, ServerPassword]
       - Label:
           default: Rede
         Parameters: [VpcId, SubnetId, SshCidr, KeyName]
       - Label:
           default: Servidor
-        Parameters: [InstanceType, IdleMinutes, RepoRef, UbuntuAmi]
+        Parameters: [InstanceType, IdleMinutes, RepoRef]
     ParameterLabels:
       Gslt:
         default: Token do servidor (GSLT)
       AgentSecret:
         default: Segredo do painel (CS2_AGENT_SECRET)
+      ServerPassword:
+        default: Senha para entrar no servidor (opcional)
       VpcId:
         default: VPC
       SubnetId:
@@ -36,8 +40,6 @@ Metadata:
         default: Minutos sem jogadores até excluir a máquina
       RepoRef:
         default: Branch do GitHub
-      UbuntuAmi:
-        default: AMI do Ubuntu (parâmetro público da Canonical)
 
 Parameters:
   Gslt:
@@ -53,6 +55,13 @@ Parameters:
     AllowedPattern: '^[A-Za-z0-9_-]{16,}$'
     ConstraintDescription: 16 ou mais caracteres [A-Za-z0-9_-]. Gere com openssl rand -hex 32.
     Description: Gere com openssl rand -hex 32. O mesmo valor vai na variável CS2_AGENT_SECRET da Vercel.
+  ServerPassword:
+    Type: String
+    NoEcho: true
+    Default: ''
+    AllowedPattern: '^[A-Za-z0-9_-]*$'
+    ConstraintDescription: só letras, números, _ e -, sem espaços.
+    Description: 'Vazio = servidor aberto. Com senha, os amigos entram com: connect IP:27015; password SENHA'
   VpcId:
     Type: AWS::EC2::VPC::Id
     Description: Use a VPC padrão da conta.
@@ -75,19 +84,16 @@ Parameters:
     AllowedPattern: '^[a-z0-9]+\.[a-z0-9]+$'
     Description: Precisa ser x86 (Intel/AMD). Se a c8i.large não existir na região, use c7i.large.
   IdleMinutes:
-    Type: Number
-    Default: 60
-    MinValue: 0
-    Description: Com 0, a máquina nunca se exclui sozinha.
+    Type: String
+    Default: '60'
+    AllowedPattern: '^[0-9]{1,4}$'
+    ConstraintDescription: número inteiro de minutos, sem vírgula ou ponto.
+    Description: Com 0, a máquina nunca se exclui sozinha (nem quando a instalação falha).
   RepoRef:
     Type: String
     Default: master
     AllowedPattern: '^[A-Za-z0-9._/-]+$'
     Description: Branch de onde vêm o setup, o plugin, os CFGs e o agente.
-  UbuntuAmi:
-    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
-    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
-    Description: Resolvido ao criar ou atualizar a stack. Não precisa mudar.
 
 Conditions:
   HasSsh: !Not [!Equals [!Ref SshCidr, '']]
@@ -130,7 +136,8 @@ Resources:
     Properties:
       LaunchTemplateName: !Ref AWS::StackName
       LaunchTemplateData:
-        ImageId: !Ref UbuntuAmi
+        # Parâmetro público da Canonical, resolvido pelo EC2 a cada launch: sempre o Ubuntu 24.04 mais recente.
+        ImageId: resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
         InstanceType: !Ref InstanceType
         KeyName: !If [HasKey, !Ref KeyName, !Ref AWS::NoValue]
         # O auto-desligar dá poweroff: com terminate, a máquina e o disco são excluídos (para de cobrar).
@@ -147,6 +154,7 @@ Resources:
             Ebs:
               VolumeSize: 80
               VolumeType: gp3
+              Encrypted: true # o disco guarda o token e as senhas em /etc/cs2/cs2.env
               DeleteOnTermination: true
         MetadataOptions:
           HttpEndpoint: enabled
@@ -166,9 +174,15 @@ Resources:
             # Gerado pela stack ${AWS::StackName} (server/aws-cloudformation.yaml do CSManager).
             export CS2_GSLT="${Gslt}"
             export CS2_AGENT_SECRET="${AgentSecret}"
+            export CS2_SERVER_PASSWORD="${ServerPassword}"
             export CS2_IDLE_MINUTES="${IdleMinutes}"
             export CS2_REPO_REF="${RepoRef}"
-            curl -fsSL "https://raw.githubusercontent.com/JulianoBazzi/CSManager/${RepoRef}/server/setup.sh" -o /root/cs2-setup.sh
+            # Se o download falhar (ex.: branch errada), desliga em 30 min para a máquina não ficar cobrando à toa.
+            if ! curl -fsSL --retry 3 "https://raw.githubusercontent.com/JulianoBazzi/CSManager/${RepoRef}/server/setup.sh" -o /root/cs2-setup.sh; then
+              echo "[ERRO] Nao consegui baixar o setup.sh; desligando em 30 min. Para cancelar: sudo shutdown -c" >&2
+              shutdown -h +30 || true
+              exit 1
+            fi
             bash /root/cs2-setup.sh
 
 Outputs:

@@ -39,6 +39,8 @@ export interface IServerSetup {
   shutdown_minutes: number;
   /** O processo do setup sumiu sem registrar o fim (reboot, kill). */
   interrupted?: boolean;
+  /** Build do plugin CSManager no servidor; ausente em agentes antigos. */
+  plugin?: 'pending' | 'ok' | 'failed';
 }
 
 export interface IServerHistoryPoint {
