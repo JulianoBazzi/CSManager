@@ -24,7 +24,7 @@ interface IServerFormProps {
 }
 
 export function ServerForm({ user }: IServerFormProps) {
-  // O IP da EC2 muda toda semana: fica salvo só neste navegador.
+  // O IP da EC2 muda cada vez que a máquina liga: fica salvo só neste navegador.
   const [savedAddress, setSavedAddress] = useLocalStorage('csm.server.address', '');
   const [editing, setEditing] = useState(false);
   // O endereço salvo só existe no navegador: espera montar para não piscar o formulário de endereço.

@@ -5,7 +5,8 @@ Roda a cada minuto pelo cs2-idle.timer. Consulta o servidor via A2S_INFO (protoc
 e guarda em /run/cs2-idle/last_active o último momento em que havia alguém jogando. Servidor sem resposta
 conta como ocioso, para a máquina não ficar ligada (e cobrando) se o CS2 cair de vez.
 
-Com "Shutdown behavior = Terminate" na EC2, o poweroff também exclui a instância e o disco.
+Com "Shutdown behavior = Stop" na EC2 (o padrão da stack), o poweroff só para a instância: ela fica
+pronta para o próximo Start e, parada, cobra só o disco. Excluir (Terminate) é manual.
 
 Uso manual:
   cs2-idle-check --dry-run                 # mostra jogadores/bots e sai (0 = respondeu, 2 = sem resposta)

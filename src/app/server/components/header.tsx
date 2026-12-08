@@ -53,7 +53,7 @@ const ACTIONS: Record<ServerServiceAction, IActionConfig> = {
     success: 'Parando o servidor.',
     confirm:
       'O servidor será desligado e todos os jogadores desconectados. Sem ninguém jogando, a máquina se ' +
-      'exclui sozinha depois do tempo de ociosidade.',
+      'desliga sozinha depois do tempo de ociosidade.',
   },
   kill: {
     label: 'Forçar',

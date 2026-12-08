@@ -1,7 +1,7 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  Servidor CS2 do CSManager: Security Group + Launch Template (Ubuntu 24.04, 80 GB gp3, shutdown = terminate).
-  Toda segunda: EC2 > Launch Templates > cs2-server > Launch instance from template. Ver server/README.md.
+  Servidor CS2 do CSManager: Security Group + Launch Template (Ubuntu 24.04, 120 GB gp3, shutdown = stop).
+  Maquina nova: EC2 > Launch Templates > cs2-server > Launch instance from template. Ver server/README.md.
 
 # Este arquivo vai para o GitHub: o token e o segredo entram como parâmetros na hora de criar a stack, nunca aqui.
 # Textos que o console mostra (Description, labels, ConstraintDescription) e o User Data ficam sem acento:
@@ -41,7 +41,7 @@ Metadata:
       MaxPlayers:
         default: Maximo de jogadores
       IdleMinutes:
-        default: Minutos sem jogadores ate excluir a maquina
+        default: Minutos sem jogadores ate desligar a maquina
       RepoRef:
         default: Branch do GitHub
 
@@ -98,7 +98,7 @@ Parameters:
     Default: '60'
     AllowedPattern: '^[0-9]{1,4}$'
     ConstraintDescription: numero inteiro de minutos, sem virgula ou ponto.
-    Description: Com 0, a maquina nunca se exclui sozinha (nem quando a instalacao falha).
+    Description: A maquina so desliga (stop); excluir e manual, em Terminate. Com 0, nunca desliga sozinha.
   RepoRef:
     Type: String
     Default: master
@@ -150,8 +150,9 @@ Resources:
         ImageId: resolve:ssm:/aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
         InstanceType: !Ref InstanceType
         KeyName: !If [HasKey, !Ref KeyName, !Ref AWS::NoValue]
-        # O auto-desligar dá poweroff: com terminate, a máquina e o disco são excluídos (para de cobrar).
-        InstanceInitiatedShutdownBehavior: terminate
+        # O auto-desligar dá poweroff: com stop a máquina só para e fica pronta para o próximo Start, sem
+        # reinstalar. Parada, ela cobra só o disco; excluir (Terminate) é manual.
+        InstanceInitiatedShutdownBehavior: stop
         NetworkInterfaces:
           - DeviceIndex: 0
             SubnetId: !Ref SubnetId
@@ -162,7 +163,7 @@ Resources:
         BlockDeviceMappings:
           - DeviceName: /dev/sda1 # disco raiz das AMIs do Ubuntu
             Ebs:
-              VolumeSize: 80
+              VolumeSize: 120
               VolumeType: gp3
               Encrypted: true # o disco guarda o token e as senhas em /etc/cs2/cs2.env
               DeleteOnTermination: true
@@ -188,7 +189,7 @@ Resources:
             export CS2_MAXPLAYERS="${MaxPlayers}"
             export CS2_IDLE_MINUTES="${IdleMinutes}"
             export CS2_REPO_REF="${RepoRef}"
-            # Se o download falhar (ex.: branch errada), desliga em 30 min para a maquina nao ficar cobrando a toa.
+            # Se o download falhar (ex.: branch errada), desliga em 30 min para a maquina nao ficar ligada a toa.
             if ! curl -fsSL --retry 3 "https://raw.githubusercontent.com/JulianoBazzi/CSManager/${RepoRef}/server/setup.sh" -o /root/cs2-setup.sh; then
               echo "[ERRO] Nao consegui baixar o setup.sh; desligando em 30 min. Para cancelar: sudo shutdown -c" >&2
               shutdown -h +30 || true
@@ -198,7 +199,7 @@ Resources:
 
 Outputs:
   LaunchTemplateName:
-    Description: Toda segunda, EC2 > Launch Templates > este template > Actions > Launch instance from template.
+    Description: Maquina nova em EC2 > Launch Templates > este template > Actions > Launch instance from template.
     Value: !Ref AWS::StackName
   LaunchTemplateId:
     Value: !Ref LaunchTemplate

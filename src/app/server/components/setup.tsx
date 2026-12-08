@@ -159,13 +159,13 @@ export function ServerSetup({ host, status, state }: IServerSetupProps) {
               </Text>
               {setup.shutdown_minutes > 0 && (
                 <Text>
-                  Para não gerar custo, a máquina desliga sozinha {setup.shutdown_minutes} min depois da falha. Para
-                  investigar, entre por SSH e rode <code>sudo shutdown -c</code>.
+                  A máquina desliga sozinha {setup.shutdown_minutes} min depois da falha (parada, ela cobra só o disco,
+                  até ser excluída na AWS). Para investigar, entre por SSH e rode <code>sudo shutdown -c</code>.
                 </Text>
               )}
               <Text color="red.200">
-                Para tentar de novo pela mesma máquina: <code>sudo bash /root/cs2-setup.sh</code>, ou crie outra
-                instância pelo Launch Template.
+                Para tentar de novo pela mesma máquina: <code>sudo bash /root/cs2-setup.sh</code>, ou exclua esta
+                instância (Terminate) e crie outra pelo Launch Template.
               </Text>
             </Stack>
           </Flex>

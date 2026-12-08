@@ -23,10 +23,11 @@ interface IServerAddressFormProps {
 
 const STEPS: { title: string; detail: ReactNode }[] = [
   {
-    title: 'Crie a máquina',
+    title: 'Ligue a máquina',
     detail: (
       <>
-        EC2 › Launch Templates › <Mono>cs2-server</Mono> › Launch instance from template.
+        EC2 › Instances › <Mono>cs2-server</Mono> › Instance state › Start instance. Ainda não existe? Launch Templates
+        › <Mono>cs2-server</Mono> › Launch instance from template.
       </>
     ),
   },
@@ -34,13 +35,14 @@ const STEPS: { title: string; detail: ReactNode }[] = [
     title: 'Copie o IP',
     detail: (
       <>
-        Em EC2 › Instances, o campo <Mono>Public IPv4 address</Mono> da instância nova.
+        Em EC2 › Instances, o campo <Mono>Public IPv4 address</Mono> da instância. Ele muda cada vez que ela liga.
       </>
     ),
   },
   {
     title: 'Cole aqui',
-    detail: 'O painel responde 2 a 3 minutos depois de a máquina ligar e mostra a instalação ao vivo.',
+    detail:
+      'O painel responde 2 a 3 minutos depois de a máquina ligar. Numa máquina nova, mostra a instalação ao vivo.',
   },
 ];
 

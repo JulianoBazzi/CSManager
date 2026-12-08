@@ -96,7 +96,7 @@ on_err() { printf '[ERRO] Linha %s: o comando "%s" falhou.\n' "$1" "$2" >&2; }
 trap 'on_err "$LINENO" "$BASH_COMMAND"' ERR
 
 # Se o setup falhar (em qualquer ponto, inclusive nas checagens iniciais), agenda o desligamento para a
-# máquina não ficar ligada gerando custo. CS2_IDLE_MINUTES=0 desativa; valor inválido vira 60.
+# máquina não ficar ligada gerando custo (parada, ela cobra só o disco; excluir é manual). CS2_IDLE_MINUTES=0 desativa; valor inválido vira 60.
 on_exit() {
   local code=$? minutes="${CS2_IDLE_MINUTES:-60}"
   if ((code == 0)); then
@@ -105,7 +105,7 @@ on_exit() {
   printf '\n[ERRO] Setup falhou (código %s). Log completo: %s\n' "$code" "$LOG_FILE" >&2
   [[ "$minutes" =~ ^[0-9]{1,5}$ ]] || minutes=60
   minutes=$((10#$minutes))
-  if ((minutes > 0)) && shutdown -h "+$minutes" "Setup do CS2 falhou; desligando para não gerar custo." 2>/dev/null; then
+  if ((minutes > 0)) && shutdown -h "+$minutes" "Setup do CS2 falhou; desligando para não ficar ligada à toa." 2>/dev/null; then
     SHUTDOWN_MINUTES="$minutes"
     printf '[ERRO] A máquina vai desligar em %s min. Para cancelar e investigar: sudo shutdown -c\n' "$minutes" >&2
   fi
@@ -211,7 +211,7 @@ check_requirements() {
     local free_gb
     free_gb="$(df --output=avail -BG /home | tail -n 1 | tr -dc '0-9')"
     ((free_gb >= MIN_FREE_GB)) ||
-      fail "Só há ${free_gb} GB livres em /home e o CS2 ocupa ~60 GB. Crie a EC2 com disco de 80 GB (gp3)."
+      fail "Só há ${free_gb} GB livres em /home e o CS2 ocupa ~70 GB. Crie a EC2 com disco de 120 GB (gp3)."
   fi
 
   echo "Sistema: $os_id $(uname -r) | CPUs: $(nproc) | RAM: $(free -g | awk '/^Mem:/ {print $2}') GB"

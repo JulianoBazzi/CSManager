@@ -6,10 +6,10 @@ O `setup.sh` transforma uma EC2 Ubuntu ou Debian recém-criada num servidor de C
 - Metamod:Source 2.x e CounterStrikeSharp, sempre a última versão;
 - o plugin CSManager, compilado do `master` deste repositório (ou da branch em `CS2_REPO_REF`);
 - os CFGs de [`cfg/`](cfg/): `server.cfg`, `mix.cfg`, `x1.cfg` e `x2.cfg`;
-- um serviço systemd que **desliga a máquina depois de 60 minutos sem jogadores**;
+- um serviço systemd que **desliga a máquina depois de 60 minutos sem jogadores** (ela só para; excluir é manual);
 - o agente do painel (`cs2-agent`), que deixa acompanhar a instalação e controlar o servidor pela página `/server` do CSManager.
 
-A máquina sobe pronta em cerca de 10 a 20 minutos. O que mais demora é baixar os ~60 GB do CS2.
+A instalação numa máquina nova leva cerca de 40 minutos; o que mais demora é baixar os ~66 GB do CS2. Depois disso a mesma máquina é reaproveitada: ligar de novo leva 2 a 3 minutos.
 
 ## Configuração única
 
@@ -48,8 +48,8 @@ O que o template configura:
 | Item | Valor |
 |---|---|
 | AMI | Ubuntu 24.04 LTS x86 mais recente, buscado a cada launch (parâmetro público da Canonical) |
-| Disco | 80 GB gp3 criptografado, excluído junto com a máquina |
-| Shutdown behavior | `Terminate`: o auto-desligar exclui a máquina e o disco |
+| Disco | 120 GB gp3 criptografado, excluído junto com a máquina |
+| Shutdown behavior | `Stop`: o auto-desligar só para a máquina; excluir (Terminate) é manual |
 | Security Group | UDP 27015 (jogo), TCP 27080 (painel) e, se informado, TCP 22 do seu IP |
 | User Data | exporta o token e o segredo e roda o `setup.sh` do GitHub. Se o download falhar, a máquina desliga em 30 min |
 
@@ -57,7 +57,7 @@ As portas do Security Group são fixas: se mudar `CS2_PORT` ou `CS2_AGENT_PORT`,
 
 A porta 27080 fica aberta para qualquer origem porque a Vercel não tem IP fixo. O agente só aceita requisições assinadas com o `CS2_AGENT_SECRET` e recusa as repetidas ou com mais de 60 segundos. O RCON é usado só de dentro da máquina, então a porta TCP 27015 fica fechada.
 
-Para trocar o token, o segredo, a senha, o máximo de jogadores ou a ociosidade: **CloudFormation › cs2-server › Update › Use existing template** e mude os parâmetros. Isso cria uma versão nova do Launch Template; ao lançar, confira se a versão escolhida é a mais nova.
+Para trocar o token, o segredo, a senha, o máximo de jogadores ou a ociosidade: **CloudFormation › cs2-server › Update › Use existing template** e mude os parâmetros. Isso cria uma versão nova do Launch Template; ao lançar, confira se a versão escolhida é a mais nova. A mudança só vale para máquinas criadas depois: na que já existe, edite o `/etc/cs2/cs2.env` (veja *Configuração*).
 
 <details>
 <summary>Sem CloudFormation (manual)</summary>
@@ -66,20 +66,26 @@ Crie um Security Group com as portas da tabela acima e um Launch Template com:
 
 - **AMI:** Ubuntu Server 24.04 LTS ou Debian 12, arquitetura **64-bit (x86)**.
 - **Tipo:** `c8i.large`.
-- **Armazenamento:** volume raiz de **80 GB gp3**. O padrão de 8 GB não comporta o CS2 e o setup recusa.
-- **Advanced details › Shutdown behavior: `Terminate`**. Sem isso, o auto-desligar só *para* a máquina, e o disco continua sendo cobrado.
+- **Armazenamento:** volume raiz de **120 GB gp3**. O padrão de 8 GB não comporta o CS2 e o setup recusa.
+- **Advanced details › Shutdown behavior: `Stop`**. Com `Terminate`, o auto-desligar exclui a máquina e o disco, e a próxima jogatina reinstala tudo.
 - **Advanced details › User data:** o conteúdo de [`user-data.sh`](user-data.sh), com o token no lugar de `COLE_SEU_TOKEN_AQUI` e o segredo no lugar de `COLE_O_SEGREDO_DO_PAINEL_AQUI`. Para preencher, use a cópia `server/user-data.local.sh`, que o git ignora; o `user-data.sh` fica só com os textos de exemplo.
 
 </details>
 
 ## Rotina de segunda
 
-1. **EC2 › Launch Templates › cs2-server › Actions › Launch instance from template › Launch instance.**
-2. Copie o **Public IPv4 address** da instância (EC2 › Instances) e cole na página **Servidor** do CSManager.
-3. Acompanhe a instalação por lá. O painel responde 2 a 3 minutos depois de criar a máquina e mostra a etapa atual, o download do CS2 (%, velocidade e tempo restante) e o log ao vivo.
-4. Quando terminar, o painel troca para o console. Passe o `connect <ip>:27015` para a galera (com senha: `connect <ip>:27015; password <senha>`); o botão de copiar do painel já monta esse comando, com a senha se houver. O IP muda toda semana.
+1. Ligue a máquina: **EC2 › Instances › cs2-server › Instance state › Start instance.** Se ela ainda não existe (primeira vez, ou depois de excluir): **EC2 › Launch Templates › cs2-server › Actions › Launch instance from template › Launch instance.**
+2. Copie o **Public IPv4 address** da instância (EC2 › Instances) e cole na página **Servidor** do CSManager. O IP muda cada vez que a máquina liga.
+3. O painel responde 2 a 3 minutos depois. Numa máquina nova, acompanhe a instalação por lá: ele mostra a etapa atual, o download do CS2 (%, velocidade e tempo restante) e o log ao vivo. Numa máquina que já estava instalada, o servidor sobe direto, depois de conferir se há atualização do CS2 e dos mods.
+4. Com o servidor no ar, o painel mostra o console. Passe o `connect <ip>:27015` para a galera (com senha: `connect <ip>:27015; password <senha>`); o botão de copiar do painel já monta esse comando, com a senha se houver.
 5. Jogue.
-6. Quando todo mundo sair, a máquina se desliga e se exclui sozinha depois de 60 minutos. Se quiser excluir antes, use Terminate no console.
+6. Quando todo mundo sair, a máquina se desliga sozinha depois de 60 minutos. Ela fica parada (*Stopped*), pronta para a próxima segunda.
+
+### Custo e exclusão
+
+- **Ligada:** instância, disco e IP público, o valor que o painel mostra em *Custo estimado*.
+- **Parada:** só o disco, cerca de US$ 18 por mês pelos 120 GB (gp3 em `sa-east-1`). O IP público é devolvido e não é cobrado.
+- **Excluir é manual:** EC2 › Instances › cs2-server › Instance state › **Terminate (delete) instance**. O disco vai junto e a cobrança zera. A próxima máquina sai do Launch Template e refaz a instalação.
 
 Sem o painel, o progresso também aparece em EC2 › instância › Actions › Monitor and troubleshoot › **Get system log**, ou via SSH com `tail -f /var/log/cs2-setup.log`.
 
@@ -95,7 +101,7 @@ Cada mod só é baixado quando a versão muda; a instalada fica anotada em `addo
 
 Saiu update da Valve no meio da jogatina? Clique em **Reiniciar** no painel. Se o update quebrar o Metamod ou o CounterStrikeSharp e ainda não houver correção, veja *Problemas comuns*.
 
-O plugin CSManager e os CFGs vêm do `master` no setup. Para atualizá-los numa máquina já no ar, rode `sudo bash /root/cs2-setup.sh` (veja os efeitos em *Mudanças no plugin e nos CFGs*).
+O plugin CSManager, os CFGs, o agente do painel e os scripts do servidor vêm do `master` no setup. Como a máquina é reaproveitada, ligar de novo **não** traz o que mudou no repositório: para atualizar, rode `sudo bash /root/cs2-setup.sh` (veja os efeitos em *Mudanças no plugin e nos CFGs*) ou exclua a máquina e crie outra.
 
 O plugin é compilado uma vez, no setup. Se o CounterStrikeSharp mudar de versão num **Reiniciar** e o plugin parar de carregar (`css_plugins list`), rode o setup de novo para recompilar.
 
@@ -121,7 +127,7 @@ Detalhes que pegam:
 
 ## Painel `/server`
 
-Na página **Servidor** do CSManager, informe o IP da semana (fica salvo no navegador). Dá para:
+Na página **Servidor** do CSManager, informe o IP da máquina (fica salvo no navegador; muda cada vez que ela liga). Dá para:
 
 - ver o console do CS2 ao vivo e mandar comandos, com autocomplete (↑↓ navega, Tab completa, Enter envia). A lista junta os comandos comentados em pt-BR com o `cvarlist` do próprio servidor; depois de `csm_map`, ela mostra os mapas da Valve e os da coleção da Workshop (estes completam com o ID);
 - escolher o mapa pelo botão **Mapas**, que lista os mapas da Valve e a coleção da Workshop, todos com capa;
@@ -171,7 +177,7 @@ sudo nano /etc/cs2/cs2.env              # muda a configuração (depois: restart
 
 ## Mudanças no plugin e nos CFGs
 
-O servidor baixa tudo do GitHub na hora do setup. Por isso, faça **push no `master` antes de segunda**:
+O servidor baixa tudo do GitHub na hora do setup. Por isso, faça **push no `master`** e depois rode o setup de novo na máquina (ou crie uma nova):
 
 - **CFGs:** edite em [`cfg/`](cfg/). Não coloque segredos neles.
 - **Plugin:** veja a skill `/cs2-plugin`. Ele exige o **.NET 10**, porque o CounterStrikeSharp.API ≥ 1.0.381 só suporta `net10.0`.
@@ -185,7 +191,7 @@ Com a máquina já no ar, dá para reaplicar tudo com `sudo bash /root/cs2-setup
 
 ## Problemas comuns
 
-- **Setup falhou:** o painel mostra a etapa e o fim do log; o log completo fica em `/var/log/cs2-setup.log`. A máquina agenda o desligamento para daqui a `CS2_IDLE_MINUTES` minutos, para não ficar cobrando, mesmo quando a falha é logo no início (token de exemplo, disco pequeno). Para cancelar e investigar, rode `sudo shutdown -c`; rodar o setup de novo também cancela. Se a falha for antes de o agente subir, o painel fica sem resposta: veja o motivo em EC2 › **Get system log**.
+- **Setup falhou:** o painel mostra a etapa e o fim do log; o log completo fica em `/var/log/cs2-setup.log`. A máquina agenda o desligamento para daqui a `CS2_IDLE_MINUTES` minutos, para não ficar ligada à toa, mesmo quando a falha é logo no início (token de exemplo, disco pequeno). Ela só para: o disco continua sendo cobrado até você excluir a instância. Para cancelar e investigar, rode `sudo shutdown -c`; rodar o setup de novo também cancela. Se a falha for antes de o agente subir, o painel fica sem resposta: veja o motivo em EC2 › **Get system log**.
 - **Sem SSH configurado** não há como entrar na máquina: os comandos desta página que usam `sudo` precisam do IP para SSH e do key pair informados na stack.
 - **O CS2 não sobe depois de um update da Valve**, o que costuma quebrar o Metamod ou o CounterStrikeSharp por algumas horas: primeiro tente **Reiniciar**, que já baixa a correção se ela tiver saído. Se ainda não saiu, troque `CS2_DISABLE_MODS="1"` em `/etc/cs2/cs2.env` e rode `sudo systemctl restart cs2`. O servidor sobe sem plugin.
 - **O servidor sobe no `de_dust2` e não troca para o mapa da Workshop, ou ninguém consegue entrar:** quase sempre é o login na Steam. No console do painel aparece `Could not establish connection to Steam servers` e o `status` mostra `disconnected from Steam3`. O motivo exato fica em `sudo grep -i "token\|logon" /home/steam/Steam/logs/connection_log_27015.txt`; `Gameserver login token expired` é o GSLT expirado. Gere outro (passo 1), troque `CS2_GSLT` em `/etc/cs2/cs2.env`, rode `sudo systemctl restart cs2` e atualize também o parâmetro da stack, para as próximas máquinas.

@@ -284,7 +284,7 @@ export function estimateDownloadSeconds(
 }
 
 const RISK_QUIT =
-  'Encerra o processo do CS2. Ele não volta sozinho e, sem jogadores, a máquina se exclui depois do tempo de ' +
+  'Encerra o processo do CS2. Ele não volta sozinho e, sem jogadores, a máquina se desliga depois do tempo de ' +
   'ociosidade. Para reiniciar o servidor, use o botão Reiniciar.';
 const RISK_RCON = 'Troca a senha do RCON: o painel para de enviar comandos até o servidor ser reiniciado.';
 const RISK_MAP = 'Troca o mapa agora: a partida em andamento é encerrada.';

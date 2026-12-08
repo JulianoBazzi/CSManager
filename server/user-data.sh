@@ -21,7 +21,7 @@ export CS2_AGENT_SECRET="COLE_O_SEGREDO_DO_PAINEL_AQUI"
 # export CS2_AGENT_PORT=27080                              # porta TCP do agente do painel
 # export CS2_REPO_REF=master                               # branch/tag do CSManager usada no servidor
 
-# Se o download falhar, a máquina desliga em 30 min para não ficar ligada (e cobrando) sem servidor.
+# Se o download falhar, a máquina desliga em 30 min para não ficar ligada (e cobrando a instância) sem servidor.
 if ! curl -fsSL --retry 3 "https://raw.githubusercontent.com/JulianoBazzi/CSManager/${CS2_REPO_REF:-master}/server/setup.sh" \
   -o /root/cs2-setup.sh; then
   echo "[ERRO] Não consegui baixar o setup.sh; desligando em 30 min. Para cancelar: sudo shutdown -c" >&2
