@@ -1,0 +1,21 @@
+[Unit]
+Description=Agente HTTP do painel CSManager (status, console e comandos do CS2)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=cs2agent
+Group=cs2agent
+# Lê o console do CS2 pelo journal; start/stop do cs2.service via sudo (regras exatas em /etc/sudoers.d/cs2-agent).
+SupplementaryGroups=systemd-journal
+EnvironmentFile=/etc/cs2/cs2.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/cs2/cs2-agent.py
+Restart=always
+RestartSec=5
+PrivateTmp=true
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

@@ -41,6 +41,7 @@ A web app to manage Counter-Strike matches and communities: register players, ru
 - **Scoreboard OCR** — extract player stats from a leaderboard screenshot via OpenAI Vision.
 - **Premier rank** — fetch CS2 Premier peaks by scraping [csstats.gg](https://csstats.gg/).
 - **Player comparison** — head-to-head stats between two players, with AI-generated commentary.
+- **CS2 server panel** — admin-only page (`/server`) to control the weekly CS2 server on EC2: live install progress, live console with CS2 command autocomplete, start/restart/stop/kill, CPU/memory/network stats. Provisioning and the server-side agent live in [`server/`](server/README.md).
 - **Auth** — Supabase email/password sessions stored in a `csm.token` cookie (nookies, 7-day TTL).
 
 ## API Routes
@@ -51,6 +52,7 @@ A web app to manage Counter-Strike matches and communities: register players, ru
 | `POST /api/premier-rank` | Scrape csstats.gg (via scrape.do) for CS2 Premier peaks |
 | `POST /api/comparative-messages` | AI-generated commentary for player comparisons |
 | `GET /api/sweepstakes/[id]` | Fetch a sweepstake with all map scores and results |
+| `GET\|POST /api/server/[action]` | CS2 server panel proxy (`access`, `status`, `setup`, `logs`, `cvars`, `command`, `service`): HMAC-signed calls to the agent on the EC2; admin emails only |
 
 ## Tech Stack
 
@@ -93,6 +95,9 @@ App runs at [http://localhost:3000](http://localhost:3000).
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Supabase anonymous key (client-side) |
 | `OPENAI_API_KEY` | OpenAI key for OCR and commentary |
 | `SCRAPE_DO_TOKEN` | [scrape.do](https://scrape.do/) token for Premier rank scraping |
+| `CS2_AGENT_SECRET` | Shared secret with the CS2 server agent (same value as in the EC2 User Data; `openssl rand -hex 32`) |
+| `CS2_AGENT_PORT` | Agent TCP port on the server (default `27080`) |
+| `CS2_PANEL_ADMIN_EMAILS` | Comma-separated emails allowed to use the `/server` panel |
 | `NODE_ENV` | Application environment (`development` / `production`) |
 
 ## Scripts

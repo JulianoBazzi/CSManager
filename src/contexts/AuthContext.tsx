@@ -76,7 +76,7 @@ export function AuthProvider({ children }: IAuthProviderProps) {
         return;
       }
 
-      if (!data || !data.user) {
+      if (!data?.user) {
         warningFeedbackToast('Alterar Senha', 'Usuário não encontrado!');
         return;
       }
@@ -101,7 +101,7 @@ export function AuthProvider({ children }: IAuthProviderProps) {
         return;
       }
 
-      if (!data || !data.user) {
+      if (!data?.user) {
         warningFeedbackToast('Meu Perfil', 'Usuário não encontrado!');
         return;
       }

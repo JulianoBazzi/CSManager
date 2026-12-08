@@ -1,0 +1,512 @@
+'use client';
+
+import { Box, Button, chakra, Flex, Icon, IconButton, Input, Kbd, Spinner, Switch, Text } from '@chakra-ui/react';
+import { useInterval, useLocalStorage, usePageVisibility } from '@julianobazzi/nextjs-utils';
+import { type KeyboardEvent, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RiEraserLine, RiPauseLine, RiPlayLine, RiSearchLine } from 'react-icons/ri';
+
+import { cs2Commands } from '~/assets/cs2Commands';
+import Card from '~/components/Card';
+import type IServerCommand from '~/models/Server/IServerCommand';
+import { getServerLogs, sendServerCommand, useServerCvars } from '~/services/hooks/useServer';
+import {
+  type ConsoleLineKind,
+  classifyLogLine,
+  filterServerCommands,
+  mergeServerCommands,
+  SERVER_PANEL_STATES,
+  type ServerPanelState,
+} from '~/utils/cs2Server';
+
+const MAX_LINES = 1500;
+const MAX_HISTORY = 50;
+const LOGS_REFRESH_MS = 2_000;
+
+const QUICK_COMMANDS = [
+  { label: 'Iniciar mix', command: 'csm_start_mix' },
+  { label: 'Iniciar x1', command: 'csm_start_x1' },
+  { label: '+ Bot CT', command: 'csm_bot ct' },
+  { label: '+ Bot TR', command: 'csm_bot tr' },
+  { label: 'Remover bots', command: 'csm_bot_kick' },
+  { label: 'Status', command: 'status' },
+];
+
+export const CONSOLE_LINE_COLORS: Record<ConsoleLineKind, string> = {
+  log: 'gray.300',
+  chat: 'yellow.200',
+  input: 'blue.300',
+  output: 'gray.100',
+  error: 'red.300',
+  system: 'gray.500',
+  step: 'cyan.300',
+};
+
+interface IConsoleLine {
+  id: number;
+  text: string;
+  kind: ConsoleLineKind;
+}
+
+/** Divide o nome em [antes, trecho digitado, depois] para sublinhar o que casou com a busca. */
+function splitMatch(name: string, term: string): [string, string, string] {
+  const index = name.toLowerCase().indexOf(term.trim().toLowerCase());
+
+  if (index < 0 || !term.trim()) {
+    return [name, '', ''];
+  }
+
+  const end = index + term.trim().length;
+  return [name.slice(0, index), name.slice(index, end), name.slice(end)];
+}
+
+interface IServerConsoleProps {
+  host: string;
+  state: ServerPanelState;
+}
+
+export function ServerConsole({ host, state }: IServerConsoleProps) {
+  const visible = usePageVisibility();
+  const [autocomplete, setAutocomplete] = useLocalStorage('csm.server.autocomplete', true);
+  const [history, setHistory] = useLocalStorage<string[]>('csm.server.history', []);
+
+  const [lines, setLines] = useState<IConsoleLine[]>([]);
+  const [paused, setPaused] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [input, setInput] = useState('');
+  const [highlight, setHighlight] = useState(0);
+  const [dismissed, setDismissed] = useState(false);
+  const [focused, setFocused] = useState(false);
+  const [historyIndex, setHistoryIndex] = useState(-1);
+  const [sending, setSending] = useState(false);
+
+  const hostRef = useRef(host);
+  const cursorRef = useRef<string | undefined>(undefined);
+  const lineIdRef = useRef(0);
+  const fetchingRef = useRef(false);
+  const lastErrorRef = useRef<string | null>(null);
+  const logRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const stateInfo = SERVER_PANEL_STATES[state];
+  const { data: cvars } = useServerCvars(host, state === 'online');
+  const commands = useMemo(() => mergeServerCommands(cs2Commands, cvars), [cvars]);
+  const suggestions = useMemo(
+    () => (autocomplete ? filterServerCommands(commands, input) : []),
+    [autocomplete, commands, input]
+  );
+  const showSuggestions = focused && !dismissed && suggestions.length > 0;
+  const activeSuggestion = Math.min(highlight, Math.max(suggestions.length - 1, 0));
+
+  const visibleLines = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return term ? lines.filter(line => line.text.toLowerCase().includes(term)) : lines;
+  }, [lines, search]);
+
+  const appendLines = useCallback((texts: string[], kind?: ConsoleLineKind) => {
+    if (texts.length === 0) {
+      return;
+    }
+
+    const newLines = texts.map(text => ({
+      id: ++lineIdRef.current,
+      text,
+      kind: kind ?? classifyLogLine(text),
+    }));
+
+    setLines(current => [...current, ...newLines].slice(-MAX_LINES));
+  }, []);
+
+  const fetchLogs = useCallback(async () => {
+    if (fetchingRef.current) {
+      return;
+    }
+
+    const requestHost = host;
+    fetchingRef.current = true;
+
+    try {
+      const { lines: newLines, cursor } = await getServerLogs(requestHost, cursorRef.current);
+
+      if (hostRef.current !== requestHost) {
+        return;
+      }
+
+      cursorRef.current = cursor || cursorRef.current;
+
+      if (lastErrorRef.current) {
+        lastErrorRef.current = null;
+        appendLines(['Conexão com o agente restabelecida.'], 'system');
+      }
+
+      appendLines(newLines);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Erro ao ler o console do servidor.';
+
+      if (hostRef.current === requestHost && message !== lastErrorRef.current) {
+        lastErrorRef.current = message;
+        appendLines([message], 'error');
+      }
+    } finally {
+      fetchingRef.current = false;
+    }
+  }, [host, appendLines]);
+
+  // Trocou de máquina: começa o console do zero.
+  useEffect(() => {
+    hostRef.current = host;
+    cursorRef.current = undefined;
+    lastErrorRef.current = null;
+    setLines([]);
+    fetchLogs();
+  }, [host, fetchLogs]);
+
+  useInterval(fetchLogs, visible ? LOGS_REFRESH_MS : null);
+
+  // Rola para o fim quando chegam linhas (a não ser que esteja pausado ou filtrando).
+  useEffect(() => {
+    const element = logRef.current;
+
+    if (!element || paused || search || visibleLines.length === 0) {
+      return;
+    }
+
+    element.scrollTop = element.scrollHeight;
+  }, [visibleLines, paused, search]);
+
+  useEffect(() => {
+    if (showSuggestions) {
+      document.getElementById(`csm-suggestion-${activeSuggestion}`)?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeSuggestion, showSuggestions]);
+
+  async function submit(raw: string) {
+    const command = raw.trim();
+
+    if (!command || sending) {
+      return;
+    }
+
+    setInput('');
+    setHistoryIndex(-1);
+    setDismissed(false);
+    setHistory([command, ...history.filter(item => item !== command)].slice(0, MAX_HISTORY));
+    appendLines([`> ${command}`], 'input');
+    setSending(true);
+
+    try {
+      const output = await sendServerCommand(host, command);
+
+      if (output) {
+        appendLines(output.split('\n'), 'output');
+      }
+    } catch (error) {
+      appendLines([error instanceof Error ? error.message : 'Erro ao enviar o comando.'], 'error');
+    } finally {
+      setSending(false);
+      inputRef.current?.focus();
+    }
+  }
+
+  function complete(command: IServerCommand) {
+    setInput(`${command.name} `);
+    setDismissed(true);
+    setHighlight(0);
+    inputRef.current?.focus();
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (showSuggestions) {
+      if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+        event.preventDefault();
+        const step = event.key === 'ArrowDown' ? 1 : -1;
+        setHighlight((activeSuggestion + step + suggestions.length) % suggestions.length);
+        return;
+      }
+
+      if (event.key === 'Tab') {
+        event.preventDefault();
+        complete(suggestions[activeSuggestion]);
+        return;
+      }
+
+      if (event.key === 'Escape') {
+        setDismissed(true);
+        return;
+      }
+    } else if ((event.key === 'ArrowUp' || event.key === 'ArrowDown') && history.length > 0) {
+      event.preventDefault();
+      const next =
+        event.key === 'ArrowUp' ? Math.min(historyIndex + 1, history.length - 1) : Math.max(historyIndex - 1, -1);
+      setHistoryIndex(next);
+      setInput(next >= 0 ? history[next] : '');
+      setDismissed(true);
+      return;
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      submit(input);
+    }
+  }
+
+  const term = input.trim();
+
+  return (
+    <Card overflow="visible" minW="0">
+      <Flex
+        align="center"
+        justify="space-between"
+        gap="3"
+        px="4"
+        py="3"
+        borderBottomWidth="1px"
+        borderColor="gray.800"
+        wrap="wrap"
+      >
+        <Flex align="center" gap="2">
+          <Box boxSize="2" borderRadius="full" bg={stateInfo.color} />
+          <Text color="gray.300">{stateInfo.label}</Text>
+        </Flex>
+
+        <Flex align="center" gap="1">
+          {searchOpen && (
+            <Input
+              size="xs"
+              w={{ base: '32', md: '48' }}
+              mr="1"
+              autoFocus
+              placeholder="Filtrar o console…"
+              value={search}
+              onChange={event => setSearch(event.target.value)}
+            />
+          )}
+          <Switch.Root
+            size="sm"
+            colorPalette="green"
+            checked={autocomplete}
+            onCheckedChange={details => setAutocomplete(details.checked)}
+            mr="2"
+          >
+            <Switch.HiddenInput />
+            <Switch.Label color="gray.400" fontSize="sm" display={{ base: 'none', sm: 'block' }}>
+              Autocomplete
+            </Switch.Label>
+            <Switch.Control>
+              <Switch.Thumb />
+            </Switch.Control>
+          </Switch.Root>
+          <IconButton
+            aria-label={paused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
+            title={paused ? 'Retomar rolagem automática' : 'Pausar rolagem automática'}
+            size="sm"
+            variant={paused ? 'subtle' : 'ghost'}
+            onClick={() => setPaused(value => !value)}
+          >
+            <Icon>{paused ? <RiPlayLine /> : <RiPauseLine />}</Icon>
+          </IconButton>
+          <IconButton
+            aria-label="Filtrar o console"
+            title="Filtrar o console"
+            size="sm"
+            variant={searchOpen ? 'subtle' : 'ghost'}
+            onClick={() => {
+              setSearchOpen(value => !value);
+              setSearch('');
+            }}
+          >
+            <Icon>
+              <RiSearchLine />
+            </Icon>
+          </IconButton>
+          <IconButton
+            aria-label="Limpar o console"
+            title="Limpar o console"
+            size="sm"
+            variant="ghost"
+            onClick={() => setLines([])}
+          >
+            <Icon>
+              <RiEraserLine />
+            </Icon>
+          </IconButton>
+        </Flex>
+      </Flex>
+
+      <Flex gap="2" px="4" py="2" wrap="wrap" borderBottomWidth="1px" borderColor="gray.800">
+        {QUICK_COMMANDS.map(item => (
+          <Button
+            key={item.command}
+            size="xs"
+            variant="outline"
+            disabled={sending}
+            title={item.command}
+            onClick={() => submit(item.command)}
+          >
+            {item.label}
+          </Button>
+        ))}
+      </Flex>
+
+      <Box
+        ref={logRef}
+        h={{ base: '360px', lg: '520px' }}
+        overflowY="auto"
+        px="4"
+        py="3"
+        bg="gray.950"
+        fontFamily="mono"
+        fontSize="sm"
+        lineHeight="tall"
+        whiteSpace="pre-wrap"
+        wordBreak="break-word"
+      >
+        {visibleLines.length === 0 ? (
+          <Text color="gray.500" fontStyle="italic">
+            {search ? 'Nenhuma linha com esse filtro.' : 'Aguardando o console do servidor…'}
+          </Text>
+        ) : (
+          visibleLines.map(line => (
+            <Text
+              key={line.id}
+              color={CONSOLE_LINE_COLORS[line.kind]}
+              fontStyle={line.kind === 'system' ? 'italic' : undefined}
+            >
+              {line.text || ' '}
+            </Text>
+          ))
+        )}
+      </Box>
+
+      <Box position="relative" borderTopWidth="1px" borderColor="gray.800">
+        {showSuggestions && (
+          <Box
+            position="absolute"
+            bottom="100%"
+            left={{ base: '2', md: '4' }}
+            right={{ base: '2', md: '4' }}
+            mb="2"
+            bg="gray.800"
+            borderWidth="1px"
+            borderColor="gray.700"
+            borderRadius="lg"
+            boxShadow="lg"
+            zIndex="dropdown"
+            overflow="hidden"
+          >
+            <Flex
+              justify="space-between"
+              align="center"
+              gap="3"
+              px="4"
+              py="2"
+              borderBottomWidth="1px"
+              borderColor="gray.700"
+              color="gray.400"
+              fontSize="sm"
+            >
+              <Text>Comandos do CS2</Text>
+              <Flex align="center" gap="1" display={{ base: 'none', md: 'flex' }}>
+                <Kbd size="sm">↑</Kbd>
+                <Kbd size="sm">↓</Kbd>
+                <Text mr="2">navegar •</Text>
+                <Kbd size="sm">Tab</Kbd>
+                <Text mr="2">completar •</Text>
+                <Kbd size="sm">Enter</Kbd>
+                <Text>enviar</Text>
+              </Flex>
+            </Flex>
+            <Box maxH="320px" overflowY="auto">
+              {suggestions.map((command, index) => {
+                const [before, match, after] = splitMatch(command.name, term);
+                const hint = command.value != null && command.value !== '' ? `atual: ${command.value}` : command.usage;
+
+                return (
+                  <Flex
+                    key={command.name}
+                    id={`csm-suggestion-${index}`}
+                    align="center"
+                    gap="4"
+                    px="4"
+                    py="2"
+                    cursor="pointer"
+                    bg={index === activeSuggestion ? 'whiteAlpha.100' : undefined}
+                    onMouseEnter={() => setHighlight(index)}
+                    onMouseDown={event => {
+                      event.preventDefault();
+                      complete(command);
+                    }}
+                  >
+                    <Text fontFamily="mono" color="orange.300" w={{ base: '50%', md: '34%' }} flexShrink={0} truncate>
+                      {before}
+                      <chakra.span
+                        textDecoration="underline"
+                        textDecorationColor="yellow.400"
+                        textUnderlineOffset="4px"
+                      >
+                        {match}
+                      </chakra.span>
+                      {after}
+                    </Text>
+                    <Text flex="1" minW="0" color="gray.200" fontSize="sm" truncate>
+                      {command.description}
+                    </Text>
+                    {hint && (
+                      <Text
+                        color="gray.500"
+                        fontSize="sm"
+                        flexShrink={0}
+                        maxW="40%"
+                        truncate
+                        display={{ base: 'none', md: 'block' }}
+                      >
+                        {hint}
+                      </Text>
+                    )}
+                  </Flex>
+                );
+              })}
+            </Box>
+          </Box>
+        )}
+
+        <Flex align="center" gap="3" px="4" py="3">
+          <Box boxSize="2" borderRadius="full" bg={stateInfo.color} flexShrink={0} />
+          <Text color="gray.500" fontFamily="mono">
+            &gt;
+          </Text>
+          <chakra.input
+            ref={inputRef}
+            flex="1"
+            minW="0"
+            bg="transparent"
+            outline="none"
+            fontFamily="mono"
+            color="gray.100"
+            _placeholder={{ color: 'gray.500' }}
+            placeholder={state === 'online' ? 'Digite um comando e Enter…' : 'O CS2 precisa estar online para comandos'}
+            value={input}
+            spellCheck={false}
+            autoComplete="off"
+            onChange={event => {
+              setInput(event.target.value);
+              setDismissed(false);
+              setHighlight(0);
+              setHistoryIndex(-1);
+            }}
+            onKeyDown={handleKeyDown}
+            onFocus={() => setFocused(true)}
+            onBlur={() => setFocused(false)}
+          />
+          {sending ? (
+            <Spinner size="sm" color="blue.200" />
+          ) : (
+            <Text color="gray.500" fontSize="sm" display={{ base: 'none', md: 'block' }}>
+              ↑↓ para comandos anteriores
+            </Text>
+          )}
+        </Flex>
+      </Box>
+    </Card>
+  );
+}

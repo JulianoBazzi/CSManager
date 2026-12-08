@@ -26,6 +26,7 @@ import { RiArrowDownSLine, RiMenuFill } from 'react-icons/ri';
 import { useAuth } from '~/contexts/AuthContext';
 import type INav from '~/models/INav';
 import type INavItem from '~/models/INavItem';
+import { useServerAccess } from '~/services/hooks/useServer';
 
 import packageInfo from '../../../package.json';
 
@@ -41,9 +42,11 @@ const NAV_ITEMS: Array<INavItem> = [
   { label: 'Sorteios', href: '/sweepstakes', auth: true },
   { label: 'Ranking', href: '/ranking', auth: true },
   { label: 'Comparativo', href: '/comparative', auth: true },
+  { label: 'Servidor', href: '/server', auth: true, serverAdmin: true },
 ];
 
-const visibleItems = (user?: User) => NAV_ITEMS.filter(item => (item.auth ? !!user : true));
+const visibleItems = (user?: User, isServerAdmin?: boolean) =>
+  NAV_ITEMS.filter(item => (item.serverAdmin ? !!isServerAdmin : true) && (item.auth ? !!user : true));
 
 const isActiveRoute = (pathname: string | null, href?: string) => {
   if (!href || !pathname) {
@@ -52,12 +55,12 @@ const isActiveRoute = (pathname: string | null, href?: string) => {
   return href === '/' ? pathname === '/' : pathname === href || pathname.startsWith(`${href}/`);
 };
 
-const DesktopNav = ({ user }: INav) => {
+const DesktopNav = ({ user, isServerAdmin }: INav) => {
   const pathname = usePathname();
 
   return (
     <Stack direction="row" gap={1} display={{ base: 'none', md: 'flex' }}>
-      {visibleItems(user).map(navItem => {
+      {visibleItems(user, isServerAdmin).map(navItem => {
         const active = isActiveRoute(pathname, navItem.href);
         return (
           <Link
@@ -120,7 +123,7 @@ const UserMenu = ({ user }: { user: User }) => {
   );
 };
 
-const MobileNav = ({ user, onNavigate }: INav & { onNavigate: () => void }) => {
+const MobileNav = ({ user, isServerAdmin, onNavigate }: INav & { onNavigate: () => void }) => {
   const { logout } = useAuth();
   const router = useRouter();
   const pathname = usePathname();
@@ -140,7 +143,7 @@ const MobileNav = ({ user, onNavigate }: INav & { onNavigate: () => void }) => {
 
   return (
     <Stack bg="gray.800" px="4" py="3" gap="1" display={{ md: 'none' }} borderBottomWidth="1px" borderColor="gray.900">
-      {visibleItems(user).map(navItem => (
+      {visibleItems(user, isServerAdmin).map(navItem => (
         <Button
           key={navItem.label}
           {...itemProps(isActiveRoute(pathname, navItem.href))}
@@ -179,6 +182,7 @@ const MobileNav = ({ user, onNavigate }: INav & { onNavigate: () => void }) => {
 export default function Template({ user, children }: ITemplateProps) {
   const router = useRouter();
   const { open, onToggle, onClose } = useDisclosure();
+  const { data: isServerAdmin } = useServerAccess(!!user);
 
   return (
     <Box>
@@ -218,14 +222,14 @@ export default function Template({ user, children }: ITemplateProps) {
           </Link>
 
           <Flex ml={6} flex="1">
-            <DesktopNav user={user} />
+            <DesktopNav user={user} isServerAdmin={isServerAdmin} />
           </Flex>
 
           <Box>{user ? <UserMenu user={user} /> : <Button onClick={() => router.push('/login')}>Entrar</Button>}</Box>
         </Flex>
 
         <Collapsible.Content>
-          <MobileNav user={user} onNavigate={onClose} />
+          <MobileNav user={user} isServerAdmin={isServerAdmin} onNavigate={onClose} />
         </Collapsible.Content>
       </Collapsible.Root>
 

@@ -1,0 +1,8 @@
+[Unit]
+Description=Desliga a máquina quando o CS2 fica sem jogadores
+After=cs2.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/cs2/cs2.env
+ExecStart=/usr/local/bin/cs2-idle-check

@@ -30,6 +30,7 @@ yarn-error.log*
 
 # local env files
 .env*.local
+server/*.local.sh
 
 # vercel
 .vercel
@@ -42,3 +43,6 @@ next-env.d.ts
 *.orig
 
 .idea
+
+# python
+__pycache__/

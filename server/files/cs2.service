@@ -1,0 +1,22 @@
+[Unit]
+Description=Servidor dedicado de Counter-Strike 2 (CSManager)
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=simple
+User=steam
+Group=steam
+WorkingDirectory=/home/steam/cs2
+EnvironmentFile=/etc/cs2/cs2.env
+# A cada start (inclusive no boot) atualiza CS2, Metamod e CounterStrikeSharp e reaplica o Metamod.
+ExecStartPre=/usr/local/bin/cs2-prestart
+ExecStart=/usr/local/bin/cs2-start
+Restart=on-failure
+RestartSec=10
+TimeoutStartSec=30min
+TimeoutStopSec=30
+LimitNOFILE=100000
+
+[Install]
+WantedBy=multi-user.target

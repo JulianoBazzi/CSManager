@@ -15,7 +15,7 @@ namespace CSManagerPlugin;
 public class CSManagerPlugin : BasePlugin
 {
     public override string ModuleName => "CSManager Plugin";
-    public override string ModuleVersion => "1.0.6";
+    public override string ModuleVersion => "1.0.7";
     public override string ModuleAuthor => "Bazzi Solutions";
     public override string ModuleDescription => "Exibe dados do CSManager no servidor";
 
@@ -25,6 +25,17 @@ public class CSManagerPlugin : BasePlugin
     private readonly HashSet<ulong> _authorizedSteamIds = new()
     {
         76561197998631986 // Juliano Bazzi
+    };
+
+    private const int MaxBotsPerCommand = 10;
+
+    // Valores de bot_difficulty aceitos pelo CS2 (0 = easy ... 3 = expert).
+    private static readonly Dictionary<string, int> BotDifficulties = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["easy"] = 0,
+        ["normal"] = 1,
+        ["hard"] = 2,
+        ["expert"] = 3,
     };
 
     public override void Load(bool hotReload)
@@ -183,6 +194,108 @@ public class CSManagerPlugin : BasePlugin
             Server.ExecuteCommand($"map {mapName}");
         }
     }
+
+    [ConsoleCommand("csm_bot", "Adiciona bots no CT ou no TR")]
+    [CommandHelper(minArgs: 1, usage: "[ct|tr] [quantidade] [easy|normal|hard|expert]", whoCanExecute: CommandUsage.CLIENT_AND_SERVER)]
+    public void OnAddBotCommand(CCSPlayerController? player, CommandInfo command)
+    {
+        Console.WriteLine($"[CSManager Plugin] csm_bot chamado. Player: {player?.PlayerName ?? "Server"}");
+
+        if (!HasPermission(player))
+        {
+            Console.WriteLine($"[CSManager Plugin] csm_bot: sem permissão. SteamID={player?.AuthorizedSteamID?.SteamId64.ToString() ?? "null"}");
+            if (player != null)
+                player.PrintToChat($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Você não tem permissão para usar este comando!");
+            return;
+        }
+
+        const string usage = "Uso: csm_bot [ct|tr] [quantidade] [easy|normal|hard|expert]";
+
+        var side = ParseSide(command.GetArg(1));
+
+        if (side == null)
+        {
+            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} {usage}");
+            return;
+        }
+
+        var quantity = 1;
+
+        if (command.ArgCount > 2 && (!int.TryParse(command.GetArg(2), out quantity) || quantity < 1 || quantity > MaxBotsPerCommand))
+        {
+            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} A quantidade deve ser de 1 a {MaxBotsPerCommand}. {usage}");
+            return;
+        }
+
+        var difficulty = command.ArgCount > 3 ? command.GetArg(3).ToLowerInvariant() : "expert";
+
+        if (!BotDifficulties.TryGetValue(difficulty, out var difficultyLevel))
+        {
+            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Dificuldade inválida! {usage}");
+            return;
+        }
+
+        // Sem isso o balanceamento de times pode barrar o bot no lado pedido.
+        Server.ExecuteCommand("mp_limitteams 0");
+        Server.ExecuteCommand("mp_autoteambalance 0");
+        // Bots novos herdam o bot_difficulty; o argumento do bot_add_* reforça.
+        Server.ExecuteCommand($"bot_difficulty {difficultyLevel}");
+
+        for (var i = 0; i < quantity; i++)
+        {
+            Server.ExecuteCommand($"bot_add_{side} {difficulty}");
+        }
+
+        Console.WriteLine($"[CSManager Plugin] {quantity} bot(s) {difficulty} adicionado(s) no {GetSideName(side)}.");
+        Server.PrintToChatAll($" {ChatColors.Green}[CSManager Plugin]{ChatColors.Default} {quantity} bot(s) {difficulty} adicionado(s) no {GetSideLabel(side)}{ChatColors.Default}.");
+    }
+
+    [ConsoleCommand("csm_bot_kick", "Remove os bots do CT, do TR ou de todos")]
+    [CommandHelper(usage: "[ct|tr]", whoCanExecute: CommandUsage.CLIENT_AND_SERVER)]
+    public void OnKickBotCommand(CCSPlayerController? player, CommandInfo command)
+    {
+        Console.WriteLine($"[CSManager Plugin] csm_bot_kick chamado. Player: {player?.PlayerName ?? "Server"}");
+
+        if (!HasPermission(player))
+        {
+            Console.WriteLine($"[CSManager Plugin] csm_bot_kick: sem permissão. SteamID={player?.AuthorizedSteamID?.SteamId64.ToString() ?? "null"}");
+            if (player != null)
+                player.PrintToChat($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Você não tem permissão para usar este comando!");
+            return;
+        }
+
+        if (command.ArgCount < 2)
+        {
+            Server.ExecuteCommand("bot_kick");
+            Console.WriteLine("[CSManager Plugin] Todos os bots removidos.");
+            Server.PrintToChatAll($" {ChatColors.Green}[CSManager Plugin]{ChatColors.Default} Todos os bots foram removidos.");
+            return;
+        }
+
+        var side = ParseSide(command.GetArg(1));
+
+        if (side == null)
+        {
+            Server.PrintToChatAll($" {ChatColors.Red}[CSManager Plugin]{ChatColors.Default} Uso: csm_bot_kick [ct|tr] (sem argumento remove todos)");
+            return;
+        }
+
+        Server.ExecuteCommand($"bot_kick {side}");
+        Console.WriteLine($"[CSManager Plugin] Bots do {GetSideName(side)} removidos.");
+        Server.PrintToChatAll($" {ChatColors.Green}[CSManager Plugin]{ChatColors.Default} Bots do {GetSideLabel(side)}{ChatColors.Default} removidos.");
+    }
+
+    // Converte o lado digitado para o sufixo usado nos comandos do CS2 (bot_add_ct/bot_add_t, bot_kick ct/t).
+    private static string? ParseSide(string arg) => arg.Trim().ToLowerInvariant() switch
+    {
+        "ct" => "ct",
+        "tr" or "t" => "t",
+        _ => null,
+    };
+
+    private static string GetSideName(string side) => side == "ct" ? "CT" : "TR";
+
+    private static string GetSideLabel(string side) => side == "ct" ? $"{ChatColors.Blue}CT" : $"{ChatColors.Red}TR";
 
 
 

@@ -1,0 +1,181 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Servidor CS2 do CSManager: Security Group + Launch Template (Ubuntu 24.04, 80 GB gp3, shutdown = terminate).
+  Toda segunda: EC2 > Launch Templates > cs2-server > Launch instance from template. Ver server/README.md.
+
+# Este arquivo vai para o GitHub: o token e o segredo entram como parâmetros na hora de criar a stack, nunca aqui.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Segredos (ficam só na AWS)
+        Parameters: [Gslt, AgentSecret]
+      - Label:
+          default: Rede
+        Parameters: [VpcId, SubnetId, SshCidr, KeyName]
+      - Label:
+          default: Servidor
+        Parameters: [InstanceType, IdleMinutes, RepoRef, UbuntuAmi]
+    ParameterLabels:
+      Gslt:
+        default: Token do servidor (GSLT)
+      AgentSecret:
+        default: Segredo do painel (CS2_AGENT_SECRET)
+      VpcId:
+        default: VPC
+      SubnetId:
+        default: Subnet
+      SshCidr:
+        default: IP liberado para SSH (opcional)
+      KeyName:
+        default: Key pair para SSH (opcional)
+      InstanceType:
+        default: Tipo da instância
+      IdleMinutes:
+        default: Minutos sem jogadores até excluir a máquina
+      RepoRef:
+        default: Branch do GitHub
+      UbuntuAmi:
+        default: AMI do Ubuntu (parâmetro público da Canonical)
+
+Parameters:
+  Gslt:
+    Type: String
+    NoEcho: true
+    MinLength: 16
+    AllowedPattern: '^[A-Za-z0-9]+$'
+    ConstraintDescription: só letras e números, como o token gerado pela Steam.
+    Description: Gere em https://steamcommunity.com/dev/managegameservers com o App ID 730.
+  AgentSecret:
+    Type: String
+    NoEcho: true
+    AllowedPattern: '^[A-Za-z0-9_-]{16,}$'
+    ConstraintDescription: 16 ou mais caracteres [A-Za-z0-9_-]. Gere com openssl rand -hex 32.
+    Description: Gere com openssl rand -hex 32. O mesmo valor vai na variável CS2_AGENT_SECRET da Vercel.
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Use a VPC padrão da conta.
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Qualquer subnet da VPC escolhida acima (na VPC padrão, todas são públicas).
+  SshCidr:
+    Type: String
+    Default: ''
+    AllowedPattern: '^$|^([0-9]{1,3}\.){3}[0-9]{1,3}/[0-9]{1,2}$'
+    ConstraintDescription: 'formato IP/máscara, ex.: 200.100.50.25/32'
+    Description: 'Ex.: 200.100.50.25/32 (seu IP + /32). Vazio = porta 22 fechada.'
+  KeyName:
+    Type: String
+    Default: ''
+    Description: Nome de um key pair já criado no EC2. Vazio = sem SSH por chave.
+  InstanceType:
+    Type: String
+    Default: c8i.large
+    AllowedPattern: '^[a-z0-9]+\.[a-z0-9]+$'
+    Description: Precisa ser x86 (Intel/AMD). Se a c8i.large não existir na região, use c7i.large.
+  IdleMinutes:
+    Type: Number
+    Default: 60
+    MinValue: 0
+    Description: Com 0, a máquina nunca se exclui sozinha.
+  RepoRef:
+    Type: String
+    Default: master
+    AllowedPattern: '^[A-Za-z0-9._/-]+$'
+    Description: Branch de onde vêm o setup, o plugin, os CFGs e o agente.
+  UbuntuAmi:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+    Description: Resolvido ao criar ou atualizar a stack. Não precisa mudar.
+
+Conditions:
+  HasSsh: !Not [!Equals [!Ref SshCidr, '']]
+  HasKey: !Not [!Equals [!Ref KeyName, '']]
+
+Resources:
+  SecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Servidor CS2 do CSManager - jogo (UDP 27015) e painel (TCP 27080)
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: udp
+          FromPort: 27015
+          ToPort: 27015
+          CidrIp: 0.0.0.0/0
+          Description: Jogo
+        - IpProtocol: tcp
+          FromPort: 27080
+          ToPort: 27080
+          CidrIp: 0.0.0.0/0
+          Description: Agente do painel /server (so aceita requisicoes assinadas)
+      Tags:
+        - Key: Name
+          Value: cs2-server
+
+  SshIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: HasSsh
+    Properties:
+      GroupId: !GetAtt SecurityGroup.GroupId
+      IpProtocol: tcp
+      FromPort: 22
+      ToPort: 22
+      CidrIp: !Ref SshCidr
+      Description: SSH
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Ref AWS::StackName
+      LaunchTemplateData:
+        ImageId: !Ref UbuntuAmi
+        InstanceType: !Ref InstanceType
+        KeyName: !If [HasKey, !Ref KeyName, !Ref AWS::NoValue]
+        # O auto-desligar dá poweroff: com terminate, a máquina e o disco são excluídos (para de cobrar).
+        InstanceInitiatedShutdownBehavior: terminate
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            SubnetId: !Ref SubnetId
+            AssociatePublicIpAddress: true
+            DeleteOnTermination: true
+            Groups:
+              - !GetAtt SecurityGroup.GroupId
+        BlockDeviceMappings:
+          - DeviceName: /dev/sda1 # disco raiz das AMIs do Ubuntu
+            Ebs:
+              VolumeSize: 80
+              VolumeType: gp3
+              DeleteOnTermination: true
+        MetadataOptions:
+          HttpEndpoint: enabled
+          HttpTokens: required
+        TagSpecifications:
+          - ResourceType: instance
+            Tags:
+              - Key: Name
+                Value: cs2-server
+          - ResourceType: volume
+            Tags:
+              - Key: Name
+                Value: cs2-server
+        UserData:
+          Fn::Base64: !Sub |
+            #!/bin/bash
+            # Gerado pela stack ${AWS::StackName} (server/aws-cloudformation.yaml do CSManager).
+            export CS2_GSLT="${Gslt}"
+            export CS2_AGENT_SECRET="${AgentSecret}"
+            export CS2_IDLE_MINUTES="${IdleMinutes}"
+            export CS2_REPO_REF="${RepoRef}"
+            curl -fsSL "https://raw.githubusercontent.com/JulianoBazzi/CSManager/${RepoRef}/server/setup.sh" -o /root/cs2-setup.sh
+            bash /root/cs2-setup.sh
+
+Outputs:
+  LaunchTemplateName:
+    Description: Toda segunda, EC2 > Launch Templates > este template > Actions > Launch instance from template.
+    Value: !Ref AWS::StackName
+  LaunchTemplateId:
+    Value: !Ref LaunchTemplate
+  SecurityGroupId:
+    Value: !GetAtt SecurityGroup.GroupId

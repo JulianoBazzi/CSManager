@@ -41,6 +41,7 @@ Aplicação web para gerenciar partidas e comunidades de Counter-Strike: cadastr
 - **Leitura de placar (OCR)** — extraia as estatísticas dos jogadores a partir de um print do placar via OpenAI Vision.
 - **Premier rank** — busca o pico do Premier no CS2 via scrape do [csstats.gg](https://csstats.gg/).
 - **Comparativo de jogadores** — estatísticas head-to-head entre dois jogadores, com comentários gerados por IA.
+- **Painel do servidor CS2** — página só para admins (`/server`) que controla o servidor de CS2 semanal na EC2: progresso da instalação, console ao vivo com autocomplete de comandos do CS2, iniciar/reiniciar/parar/forçar, CPU/memória/rede. O provisionamento e o agente do servidor ficam em [`server/`](server/README.md).
 - **Autenticação** — sessões Supabase (e-mail/senha) guardadas no cookie `csm.token` (nookies, validade de 7 dias).
 
 ## Rotas da API
@@ -51,6 +52,7 @@ Aplicação web para gerenciar partidas e comunidades de Counter-Strike: cadastr
 | `POST /api/premier-rank` | Scrape do csstats.gg (via scrape.do) para o pico do Premier no CS2 |
 | `POST /api/comparative-messages` | Comentários gerados por IA para o comparativo de jogadores |
 | `GET /api/sweepstakes/[id]` | Retorna um sorteio com todos os placares e resultados por mapa |
+| `GET\|POST /api/server/[action]` | Proxy do painel do servidor CS2 (`access`, `status`, `setup`, `logs`, `cvars`, `command`, `service`): chamadas assinadas com HMAC ao agente na EC2; só e-mails admin |
 
 ## Tecnologias
 
@@ -93,6 +95,9 @@ A aplicação roda em [http://localhost:3000](http://localhost:3000).
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | Chave anônima do Supabase (lado cliente) |
 | `OPENAI_API_KEY` | Chave da OpenAI para OCR e comentários |
 | `SCRAPE_DO_TOKEN` | Token do [scrape.do](https://scrape.do/) para o scrape do Premier rank |
+| `CS2_AGENT_SECRET` | Segredo compartilhado com o agente do servidor CS2 (mesmo valor do User Data da EC2; `openssl rand -hex 32`) |
+| `CS2_AGENT_PORT` | Porta TCP do agente no servidor (padrão `27080`) |
+| `CS2_PANEL_ADMIN_EMAILS` | E-mails, separados por vírgula, que podem usar o painel `/server` |
 | `NODE_ENV` | Ambiente da aplicação (`development` / `production`) |
 
 ## Scripts

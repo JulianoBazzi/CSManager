@@ -1,0 +1,22 @@
+---
+paths:
+  - "server/setup.sh"
+  - "server/files/cs2-agent.py"
+  - "server/files/cs2common.py"
+  - "src/app/server/**"
+  - "src/app/api/server/**"
+  - "src/services/serverAgent.ts"
+  - "src/services/hooks/useServer.ts"
+  - "src/utils/serverAgentSignature.ts"
+  - "src/utils/cs2Server.ts"
+---
+
+# Contrato painel `/server` ↔ agente `server/files/cs2-agent.py`
+
+- Fluxo: browser → `/api/server/[action]` (Next, confere `isServerPanelAdmin`) → `callServerAgent` assina e chama `http://<ip>:CS2_AGENT_PORT` → agente na EC2 (stdlib Python, roda como `cs2agent`). O segredo nunca vai ao browser.
+- Assinatura: HMAC-SHA256 hex de `"{ts}\n{nonce}\n{MÉTODO}\n{path com query já codificada}\n{sha256hex(body)}"` nos headers `X-CSM-Timestamp` (segundos), `X-CSM-Nonce` e `X-CSM-Signature`. O agente recusa relógio fora de ±60 s e nonce repetido. Mudou um lado, mudar o outro e regenerar os vetores de `src/utils/serverAgentSignature.test.ts` a partir do Python.
+- Rotas do agente: `GET /status` (inclui `setup`), `GET /setup` (etapa, progresso do SteamCMD e fim do log do setup), `GET /logs?after=<cursor do journal>`, `GET /cvars` (cvarlist via RCON, cache 10 min), `POST /command` `{command}` (1 linha, ≤ 512 chars), `POST /service` `{action: start|restart|stop|kill}`. Resposta de erro: `{error}` em pt-BR; com o setup rodando, `/command` e `/service` respondem 409.
+- Progresso do setup: `setup.sh` grava `/var/lib/cs2-setup/status.json` (`write_status`: running | done | failed, etapa `index`/`total`, `pid`) e o agente sobe antes do download do CS2. O total de etapas é a contagem de linhas `step "…"` no próprio `setup.sh`: etapa nova = nova chamada `step`; mensagem que não é etapa usa `log_step`. O agente lê o log `/var/log/cs2-setup.log`, que não pode conter segredos (de qualquer forma GSLT, senha do RCON e segredos são mascarados em tudo que o agente devolve).
+- As ações de serviço usam `sudo -n systemctl …` e só funcionam com os argumentos exatos do sudoers que `server/setup.sh` gera (`setup_agent`). Nova ação = mudar `SERVICE_COMMANDS` no agente e o sudoers juntos.
+- Sem HTTPS (o IP muda toda semana): a integridade vem do HMAC; não mandar segredo no corpo nem na URL.
+- O agente vem do `master` na criação da EC2: mudanças nele só chegam depois do push e de uma máquina nova.

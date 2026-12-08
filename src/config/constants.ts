@@ -21,6 +21,12 @@ export const NEXT_PUBLIC_SUPABASE_ANON_KEY = requireEnv(
 export const OPENAI_API_KEY = process.env.OPENAI_API_KEY ?? '';
 export const SCRAPE_DO_TOKEN = process.env.SCRAPE_DO_TOKEN ?? '';
 
+// Painel do servidor CS2 (/server): segredo compartilhado com o agente (server/files/cs2-agent.py),
+// porta TCP do agente e e-mails (separados por vírgula) que podem usar o painel.
+export const CS2_AGENT_SECRET = process.env.CS2_AGENT_SECRET ?? '';
+export const CS2_AGENT_PORT = Number(process.env.CS2_AGENT_PORT || 27080);
+export const CS2_PANEL_ADMIN_EMAILS = process.env.CS2_PANEL_ADMIN_EMAILS ?? '';
+
 export const TABLE_MAPS = 'maps';
 export const TABLE_PLAYERS = 'players';
 export const TABLE_RANKING = 'ranking';

@@ -1,3 +1,7 @@
+#!/usr/bin/env bash
+# Rodar de dentro de plugin/ (caminhos relativos). Requer o .NET 10 SDK.
+set -euo pipefail
+
 echo "🔨 Compilando CSManagerPlugin..."
 
 # Limpar builds anteriores
@@ -7,10 +11,10 @@ rm -rf bin obj publish
 dotnet restore
 
 # Build em Release
-dotnet build -c Release
+dotnet build -c Release --no-restore
 
 # Publicar
-dotnet publish -c Release -o ./publish
+dotnet publish -c Release --no-build -o ./publish
 
 echo "✅ Build concluído! DLL em: ./publish/CSManagerPlugin.dll"
 echo ""
